@@ -30,13 +30,8 @@ class AdSkipperService : AccessibilityService() {
         const val KEY_LAST_SKIP = "last_skip_time"
         const val KEY_LOG = "recent_log"
 
-        // Tên package của Fruit Blast (thêm nếu cần)
+        // Tạm thời chỉ tập trung Orb Quest; Fruit Blast loại khỏi phạm vi.
         val FRUIT_BLAST_PACKAGES = setOf(
-            "com.bigfish.fruitblast",
-            "com.playflock.fruitblastpop",
-            "com.bigfishgames.fruitblastpopgoogleF2P",
-            // Fruit Blast trên máy này (đã chẩn đoán qua wireless debugging)
-            "com.funnyvideo.cgame.fruitblast",
             // Orb Quest (đã cài trên máy này)
             "com.omndev.mqgame.globeblast"
         )
