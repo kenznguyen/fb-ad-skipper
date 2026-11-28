@@ -703,7 +703,7 @@ class AdSkipperService : AccessibilityService() {
 
         // Tìm các điểm nằm chắc chắn trên banh: tỉ lệ pixel banh trong
         // đĩa bán kính R phải >= 0.80.
-        val radius = 10
+        val radius = 6
         val candidates = ArrayList<Int>()
         for (y in y0 + radius until y1 - radius) {
             val row = y * dw
@@ -720,7 +720,7 @@ class AdSkipperService : AccessibilityService() {
                         if (mask[yRow + xx]) n++
                     }
                 }
-                if (tot > 0 && n.toFloat() / tot >= 0.85f) {
+                if (tot > 0 && n.toFloat() / tot >= 0.80f) {
                     candidates.add(row + x)
                 }
             }
