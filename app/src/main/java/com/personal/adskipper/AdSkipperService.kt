@@ -137,19 +137,39 @@ class AdSkipperService : AccessibilityService() {
     // Phân tích ảnh chạy nền để không làm giật UI/ANR
     private val analysisExecutor: ExecutorService = Executors.newSingleThreadExecutor()
 
+    // ---------------------------------------------------------------------
+    // Chống phát hiện: mọi nhịp đều có khoảng ngẫu nhiên kiểu người.
+    // ---------------------------------------------------------------------
+    private fun randBetween(min: Long, max: Long): Long =
+        if (max <= min) min else min + (Math.random() * (max - min + 1)).toLong()
+
+    private fun nextClickGap() = randBetween(950, 1900)
+    private fun nextBallGap() =
+        randBetween(1400, 2700) + if (Math.random() < 0.12) randBetween(300, 900) else 0
+    private fun nextResumeDelay() = randBetween(3500, 6500)
+    private fun nextTickDelay() = randBetween(550, 950)
+    private fun nextProcessGap() = randBetween(320, 680)
+    private fun nextDenyGap() = randBetween(2200, 4300)
+    private fun nextBackGap() = randBetween(1200, 2500)
+    private fun nextStartGap() = randBetween(3200, 5400)
+    private fun nextForcedRestartGap() = randBetween(90_000, 115_000)
+
     // Chống click liên tục giữa các nút (Nhận / Đóng / Từ chối)
-    private var lastClickTime = 0L
-    private val MIN_CLICK_INTERVAL = 1200L
+    private var nextClickAllowedAt = 0L
+
+    private fun canClick(now: Long): Boolean = now >= nextClickAllowedAt
+
+    private fun markClick(now: Long = System.currentTimeMillis()) {
+        nextClickAllowedAt = now + nextClickGap()
+    }
 
     // Bấm banh màu
-    private var lastBallTapTime = 0L
-    private val MIN_BALL_TAP_INTERVAL = 1500L
+    private var nextBallAllowedAt = 0L
     private var ballTapCount = 0
 
     // Sau khi nhận thưởng/đóng quảng cáo, tạm dừng bấm bóng để chờ game
     // quay lại màn hình chính rồi mới tiếp tục vòng lặp.
     private var resumeBallTapTime = 0L
-    private val RESUME_BALL_TAP_DELAY = 5000L
 
     // Tắt tiếng khi quảng cáo chạy
     private val audioManager: AudioManager by lazy {
@@ -160,8 +180,7 @@ class AdSkipperService : AccessibilityService() {
 
     // Theo dõi quảng cáo "1/3" (playable) để tắt app + mở lại
     private var lastAdStartTime = 0L
-    private var lastForcedRestartTime = 0L
-    private val FORCED_RESTART_COOLDOWN_MS = 90_000L
+    private var nextForcedRestartAllowedAt = 0L
 
     // Tránh chụp màn hình chồng chéo
     @Volatile
@@ -177,9 +196,13 @@ class AdSkipperService : AccessibilityService() {
 
     // Nhịp xử lý: ngoài sự kiện accessibility còn có tick định kỳ,
     // vì màn hình game có thể đứng yên (không phát sinh event) nhưng vẫn cần bấm banh.
-    private var lastProcessTime = 0L
-    private val MIN_PROCESS_INTERVAL = 400L
-    private val TICK_INTERVAL_MS = 700L
+    private var nextProcessAt = 0L
+
+    private fun markProcess(now: Long) {
+        nextProcessAt = now + nextProcessGap()
+    }
+
+    private fun canProcess(now: Long): Boolean = now >= nextProcessAt
 
     // Class activity gần nhất của game (bắt từ TYPE_WINDOW_STATE_CHANGED)
     private var lastWindowClassName: String? = null
@@ -212,8 +235,11 @@ class AdSkipperService : AccessibilityService() {
     private val AD_CLOSE_CONFIRM_DELAY_MS = 1500L
     private val AD_CLOSE_CONFIRM_TIMEOUT_MS = 15_000L
 
-    private var lastOpenDialogDenyTime = 0L
-    private val OPEN_DIALOG_DENY_COOLDOWN_MS = 3000L
+    private var nextDenyAllowedAt = 0L
+
+    private fun markDeny(now: Long = System.currentTimeMillis()) {
+        nextDenyAllowedAt = now + nextDenyGap()
+    }
 
     // Phát hiện vòng lặp "từ chối hộp thoại / quay lại game" liên tục do quảng cáo.
     private var externalBurstCount = 0
@@ -226,16 +252,14 @@ class AdSkipperService : AccessibilityService() {
     private var lastTrackedApp: String? = null
     private var lastTrackedAppTime = 0L
     private var lastGameForegroundTime = 0L
-    private var lastBackTime = 0L
+    private var nextBackAllowedAt = 0L
     private val AUTO_BACK_WINDOW_MS = 3 * 60 * 1000L
-    private val BACK_COOLDOWN_MS = 1500L
     // Nếu vắng mặt khỏi game lâu hơn ngưỡng này thì coi là người dùng quay lại
     // và reset mốc watchdog (tránh khởi động lại oan).
     private val RETURN_GRACE_MS = 10_000L
 
     // Nút Chơi/Bắt đầu/Tiếp tục
-    private var lastStartClickTime = 0L
-    private val START_BUTTON_COOLDOWN_MS = 4000L
+    private var nextStartAllowedAt = 0L
 
     private val tickRunnable = object : Runnable {
         override fun run() {
@@ -244,7 +268,7 @@ class AdSkipperService : AccessibilityService() {
             } catch (e: Exception) {
                 Log.w(TAG, "tick lỗi: ${e.message}")
             }
-            handler.postDelayed(this, TICK_INTERVAL_MS)
+            handler.postDelayed(this, nextTickDelay())
         }
     }
 
@@ -290,7 +314,7 @@ class AdSkipperService : AccessibilityService() {
         isRunning = true
         lastProgressTime = System.currentTimeMillis()
         handler.removeCallbacks(tickRunnable)
-        handler.postDelayed(tickRunnable, 500)
+        handler.postDelayed(tickRunnable, randBetween(350, 750))
         log("✅ Service đã kết nối và sẵn sàng")
 
         // Thông báo cho MainActivity
@@ -330,6 +354,9 @@ class AdSkipperService : AccessibilityService() {
             confirmAdSkipped(now)
         }
 
+        // Thỉnh thoảng bỏ qua một nhịp để phá chu kỳ đều đặn của máy.
+        if (Math.random() < 0.07) return
+
         // Tự giải phóng cờ chụp ảnh nếu callback không bao giờ trả về
         if (screenshotInFlight && screenshotStartTime > 0 &&
             now - screenshotStartTime > 8000
@@ -359,10 +386,9 @@ class AdSkipperService : AccessibilityService() {
             runWatchdog(pkg, now)
 
             if (restartingGame) return
-            if (pkg != null && FRUIT_BLAST_PACKAGES.contains(pkg) &&
-                now - lastProcessTime >= MIN_PROCESS_INTERVAL
+            if (pkg != null && FRUIT_BLAST_PACKAGES.contains(pkg) && canProcess(now)
             ) {
-                lastProcessTime = now
+                markProcess(now)
                 if (root != null) {
                     processCurrentScreen(pkg, lastWindowClassName, now, root)
                 }
@@ -406,8 +432,8 @@ class AdSkipperService : AccessibilityService() {
         // Chỉ xử lý sự kiện từ game được theo dõi
         if (!FRUIT_BLAST_PACKAGES.contains(pkg)) return
         if (restartingGame) return
-        if (now - lastProcessTime < MIN_PROCESS_INTERVAL) return
-        lastProcessTime = now
+        if (!canProcess(now)) return
+        markProcess(now)
 
         val root = safeRoot() ?: return
         // Event có thể đến từ cửa sổ khác với rootInActiveWindow — dùng package
@@ -451,7 +477,7 @@ class AdSkipperService : AccessibilityService() {
                     FRUIT_BLAST_PACKAGES.contains(lastForegroundPackage) &&
                     lastForegroundPackage != pkg
                 ) {
-                    now + RESUME_BALL_TAP_DELAY
+                    now + nextResumeDelay()
                 } else {
                     maxOf(resumeBallTapTime, now + 1000L)
                 }
@@ -527,14 +553,14 @@ class AdSkipperService : AccessibilityService() {
         // Chỉ tự quay lại nếu game vừa được dùng gần đây, tránh cướp quyền
         // điều hướng khi người dùng chủ động mở trình duyệt/TikTok.
         if (now - lastTrackedAppTime > AUTO_BACK_WINDOW_MS) return
-        if (now - lastBackTime < BACK_COOLDOWN_MS) return
+        if (now < nextBackAllowedAt) return
 
-        lastBackTime = now
+        nextBackAllowedAt = now + nextBackGap()
         Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại $target")
         if (noteExternalAppBurst("Bị đẩy sang $pkg liên tục", now)) return
         handler.postDelayed({
             if (!restartingGame && isRunning) performGlobalAction(GLOBAL_ACTION_BACK)
-        }, 300)
+        }, randBetween(220, 520))
     }
 
     // ---------------------------------------------------------------------
@@ -615,12 +641,12 @@ class AdSkipperService : AccessibilityService() {
                         restartingGame = false
                         restartTargetPackage = null
                         lastWindowClassName = null
-                        resumeBallTapTime = System.currentTimeMillis() + RESUME_BALL_TAP_DELAY
+                        resumeBallTapTime = System.currentTimeMillis() + nextResumeDelay()
                         markProgress()
                     }
-                }, 1200)
-            }, 800)
-        }, 700)
+                }, randBetween(1000, 1500))
+            }, randBetween(650, 1050))
+        }, randBetween(550, 950))
     }
 
     /** Vuốt card đang focus trong màn hình đa nhiệm lên trên để tắt nó. */
@@ -630,11 +656,19 @@ class AdSkipperService : AccessibilityService() {
             val w = dm.widthPixels
             val h = dm.heightPixels
             if (w <= 0 || h <= 0) return
+            val startX = w * (0.48f + Math.random() * 0.04f)
+            val endX = startX + w * (0.01f + Math.random() * 0.02f)
+            val startY = h * (0.70f + Math.random() * 0.04f)
+            val endY = h * (0.20f + Math.random() * 0.04f)
             val path = Path().apply {
-                moveTo(w * 0.50f, h * 0.72f)
-                lineTo(w * 0.52f, h * 0.22f)
+                moveTo(startX, startY)
+                lineTo(endX, endY)
             }
-            val stroke = GestureDescription.StrokeDescription(path, 0, 280)
+            val stroke = GestureDescription.StrokeDescription(
+                path,
+                randBetween(0, 60),
+                randBetween(230, 360)
+            )
             dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
             Log.d(TAG, "Đã vuốt tắt card trong đa nhiệm")
         } catch (e: Exception) {
@@ -704,10 +738,10 @@ class AdSkipperService : AccessibilityService() {
         // 1) Popup nhận thưởng / nút Nhận
         val claimButton = AdDetector.findClaimButton(root)
         if (claimButton != null && (!adWindow || AdDetector.hasRewardTitle(root))) {
-            if (now - lastClickTime >= MIN_CLICK_INTERVAL) {
+            if (canClick(now)) {
                 if (performClickOnNode(claimButton)) {
-                    lastClickTime = now
-                    resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
+                    markClick(now)
+                    resumeBallTapTime = now + nextResumeDelay()
                     onGameBoard = false
                     Log.i(TAG, "Đã bấm Nhận thưởng")
                 }
@@ -735,7 +769,7 @@ class AdSkipperService : AccessibilityService() {
             }
         }
         if (closeButton != null) {
-            if (now - lastClickTime >= MIN_CLICK_INTERVAL) {
+            if (canClick(now)) {
                 val r = Rect()
                 closeButton.getBoundsInScreen(r)
                 val clicked = if (r.width() > 0 && r.height() > 0) {
@@ -747,8 +781,8 @@ class AdSkipperService : AccessibilityService() {
                     performClickOnNode(closeButton)
                 }
                 if (clicked) {
-                    lastClickTime = now
-                    resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
+                    markClick(now)
+                    resumeBallTapTime = now + nextResumeDelay()
                     onGameBoard = false
                     onAdCloseClicked(pkg, windowClass, now)
                 }
@@ -763,10 +797,10 @@ class AdSkipperService : AccessibilityService() {
             if (AdDetector.isPlayableAd(root) &&
                 lastAdStartTime > 0 &&
                 now - lastAdStartTime >= 10000 &&
-                now - lastForcedRestartTime >= FORCED_RESTART_COOLDOWN_MS &&
+                now >= nextForcedRestartAllowedAt &&
                 !restartingGame
             ) {
-                lastForcedRestartTime = now
+                nextForcedRestartAllowedAt = now + nextForcedRestartGap()
                 restartTrackedGame(pkg, "Quảng cáo dạng 1/3 không đóng được")
             }
             return
@@ -807,8 +841,8 @@ class AdSkipperService : AccessibilityService() {
      * Có cooldown để không bấm lặp liên tục.
      */
     private fun tryClickStartButton(root: AccessibilityNodeInfo, now: Long): Boolean {
-        if (now - lastStartClickTime < START_BUTTON_COOLDOWN_MS) return false
-        if (now - lastClickTime < MIN_CLICK_INTERVAL) return false
+        if (now < nextStartAllowedAt) return false
+        if (!canClick(now)) return false
 
         val texts = listOf(
             "chơi ngay", "chơi tiếp", "chơi", "bắt đầu", "vào chơi",
@@ -837,9 +871,9 @@ class AdSkipperService : AccessibilityService() {
                 if (cx < 0.15f || cx > 0.85f || cy < 0.25f || cy > 0.85f) continue
 
                 if (performClickOnNode(node)) {
-                    lastStartClickTime = now
-                    lastClickTime = now
-                    resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
+                    nextStartAllowedAt = now + nextStartGap()
+                    markClick(now)
+                    resumeBallTapTime = now + nextResumeDelay()
                     log("Đã bấm nút bắt đầu/tiếp tục: $label")
                     return true
                 }
@@ -859,20 +893,20 @@ class AdSkipperService : AccessibilityService() {
     private fun tryTapRandomBall(now: Long) {
         // Đang chờ quay lại màn hình chính sau khi nhận thưởng/đóng quảng cáo
         if (now < resumeBallTapTime) return
-        if (now - lastBallTapTime < MIN_BALL_TAP_INTERVAL + (Math.random() * 500).toLong()) return
+        if (now < nextBallAllowedAt) return
         if (screenshotInFlight) return
+
+        nextBallAllowedAt = now + nextBallGap()
 
         // API < 30 không hỗ trợ chụp màn hình qua AccessibilityService:
         // fallback bấm vào vùng trung tâm bàn chơi.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
-            lastBallTapTime = now
             tapAtRandomBoardPoint()
             return
         }
 
         screenshotInFlight = true
         screenshotStartTime = now
-        lastBallTapTime = now
         screenshotGeneration++
         val generation = screenshotGeneration
         try {
@@ -1157,17 +1191,28 @@ class AdSkipperService : AccessibilityService() {
 
     private fun dispatchTap(x: Int, y: Int): Boolean {
         return try {
-            // Jitter nhỏ để mô phỏng thao tác người dùng (Klick'r-style)
-            val jx = (Math.random() * 6 - 3).toInt()
-            val jy = (Math.random() * 6 - 3).toInt()
+            // Jitter + thời lượng ngẫu nhiên để mô phỏng ngón tay người (Klick'r-style)
+            val jx = (Math.random() * 10 - 5).toInt()
+            val jy = (Math.random() * 10 - 5).toInt()
             val dm = resources.displayMetrics
             val maxX = (dm.widthPixels - 1).coerceAtLeast(0)
             val maxY = (dm.heightPixels - 1).coerceAtLeast(0)
             // Path bounds không được âm — clamp sau khi thêm jitter.
             val tx = (x + jx).coerceIn(0, maxX)
             val ty = (y + jy).coerceIn(0, maxY)
-            val path = Path().apply { moveTo(tx.toFloat(), ty.toFloat()) }
-            val stroke = GestureDescription.StrokeDescription(path, 0, 60)
+            val path = Path().apply {
+                moveTo(tx.toFloat(), ty.toFloat())
+                // Thỉnh thoảng thêm dịch chuyển 1–2px như ngón tay trượt nhẹ.
+                if (Math.random() < 0.3) {
+                    lineTo(
+                        (tx + (Math.random() * 5 - 2).toInt()).coerceIn(0, maxX).toFloat(),
+                        (ty + (Math.random() * 5 - 2).toInt()).coerceIn(0, maxY).toFloat()
+                    )
+                }
+            }
+            val startDelay = randBetween(0, 45)
+            val duration = randBetween(45, 105)
+            val stroke = GestureDescription.StrokeDescription(path, startDelay, duration)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             dispatchGesture(gesture, null, null)
         } catch (e: Exception) {
@@ -1190,7 +1235,7 @@ class AdSkipperService : AccessibilityService() {
         if (restartingGame) return false
         val now = System.currentTimeMillis()
         // Cooldown để tránh bấm lặp khi popup feedback/ad liên tục trigger
-        if (now - lastOpenDialogDenyTime < OPEN_DIALOG_DENY_COOLDOWN_MS) return false
+        if (now < nextDenyAllowedAt) return false
 
         // Chỉ xử lý khi hộp thoại có nội dung "open"/"mở" + "allow/cho phép/deny"
         val hasOpen = hasAnyText(root, listOf("open", "mở"))
@@ -1211,8 +1256,8 @@ class AdSkipperService : AccessibilityService() {
         }
         val negativeById = byId.firstOrNull { it.isVisibleToUser }
         if (negativeById != null && performClickOnNode(negativeById)) {
-            lastClickTime = System.currentTimeMillis()
-            lastOpenDialogDenyTime = System.currentTimeMillis()
+            markClick()
+            markDeny()
             noteExternalAppBurst("Hộp thoại mở app khác lặp liên tục", now)
             markProgress()
             log("Đã bấm Từ chối hộp thoại mở app khác")
@@ -1233,8 +1278,8 @@ class AdSkipperService : AccessibilityService() {
                 val label = node.text?.toString()?.trim()?.lowercase() ?: ""
                 if (label == text && node.isVisibleToUser) {
                     if (performClickOnNode(node)) {
-                        lastClickTime = System.currentTimeMillis()
-                        lastOpenDialogDenyTime = System.currentTimeMillis()
+                        markClick()
+                        markDeny()
                         noteExternalAppBurst("Hộp thoại mở app khác lặp liên tục", now)
                         markProgress()
                         log("Đã bấm Từ chối hộp thoại mở app khác")
@@ -1303,7 +1348,7 @@ class AdSkipperService : AccessibilityService() {
 
     /** Đã bấm nút đóng QC: chỉ ghi nhận, chờ màn hình quảng cáo biến mất mới đếm. */
     private fun onAdCloseClicked(packageName: String, className: String?, now: Long) {
-        if (now - pendingAdCloseTime < MIN_CLICK_INTERVAL) {
+        if (now - pendingAdCloseTime < nextClickGap()) {
             Log.i(TAG, "Đã bấm đóng QC (chưa xác nhận đóng, bỏ qua)")
             return
         }
