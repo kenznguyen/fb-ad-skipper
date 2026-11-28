@@ -112,8 +112,17 @@ class AdSkipperService : AccessibilityService() {
             return
         } ?: return
 
-        // Không tự động đóng popup nhận thưởng — người dùng tự bấm "Nhận"
+        // Popup nhận thưởng (vd "Phần thưởng Rõ ràng"):
+        // KHÔNG bấm tắt/đóng; KHI KHẢ THI tự bấm nút "Nhận" để nhận thưởng.
         if (AdDetector.isRewardPopup(rootNode)) {
+            val claimButton = AdDetector.findClaimButton(rootNode)
+            if (claimButton != null) {
+                val clicked = performClickOnNode(claimButton)
+                if (clicked) {
+                    lastClickTime = now
+                    Log.i(TAG, "Đã bấm Nhận nhận thưởng (không bấm tắt popup)")
+                }
+            }
             rootNode.recycle()
             return
         }

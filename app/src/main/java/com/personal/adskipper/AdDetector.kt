@@ -161,8 +161,51 @@ object AdDetector {
     }
 
     /**
+     * Từ khóa nút NHẬN THƯỞNG — nút này ĐƯỢC bấm để nhận, KHÔNG phải nút tắt.
+     */
+    private val CLAIM_REWARD_TEXTS = listOf(
+        "nhận", "nhận thêm", "nhận quà", "nhận thưởng", "nhận ngay",
+        "nhận +", "claim", "claim reward", "collect", "receive", "get reward"
+    )
+
+    /**
+     * Tìm nút nhận thưởng ("Nhận"...) trong cây node.
+     * Không nhầm với nút tắt/đóng. Trả node khớp; `performClickOnNode`
+     * sẽ thử node rồi node cha clickable.
+     */
+    fun findClaimButton(rootNode: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (rootNode == null) return null
+        return findClaimButtonRecursive(rootNode, depth = 0)
+    }
+
+    private fun findClaimButtonRecursive(
+        node: AccessibilityNodeInfo,
+        depth: Int
+    ): AccessibilityNodeInfo? {
+        if (depth > 15) return null
+
+        if (isClaimText(node.text?.toString()) || isClaimText(node.contentDescription?.toString())) {
+            return node
+        }
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val result = findClaimButtonRecursive(child, depth + 1)
+            if (result != null) return result
+        }
+
+        return null
+    }
+
+    private fun isClaimText(raw: String?): Boolean {
+        val t = raw?.trim()?.lowercase() ?: ""
+        if (t.isEmpty()) return false
+        return CLAIM_REWARD_TEXTS.any { k -> t == k.lowercase() || t.contains(k.lowercase()) }
+    }
+
+    /**
      * Từ khóa nhận biết popup "nhận thưởng" — KHÔNG phải quảng cáo,
-     * không nên tự động đóng để người dùng tự bấm nhận.
+     * KHÔNG bấm tắt; trên popup này chỉ nên bấm nút nhận thưởng.
      */
     private val REWARD_POPUP_KEYWORDS = listOf(
         "phần thưởng", "nhận thêm", "nhận quà", "nhận thưởng", "thưởng",
