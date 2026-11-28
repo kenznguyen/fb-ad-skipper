@@ -718,16 +718,16 @@ class AdSkipperService : AccessibilityService() {
     }
 
     /**
-     * Phân tích ảnh chụp màn hình để tìm một quả banh màu trong khay banh (ammo)
-     * ở nửa dưới màn hình Orb Quest.
+     * Phân tích ảnh chụp màn hình để tìm một quả banh có màu CHIẾM ĐA SỐ
+     * trong khay banh (ammo) ở nửa dưới màn hình Orb Quest.
      *
-     * Cách làm (hiệu chuẩn trên ảnh chụp thật, kể cả khi màn hình bị làm tối):
-     *  - Lọc pixel "banh màu" theo độ rực cao (sat >= 0.5). Banh nhiều màu
-     *    (vàng, xanh, hồng, lục...) đều rực; nền khay tím có sat ~0.38.
-     *    KHÔNG dựa vào độ sáng.
-     *  - Với mỗi điểm, tính tỉ lệ pixel banh trong đĩa bán kính 10 px.
-     *    Nếu >= 0.80 → điểm nằm chắc chắn trên một quả banh.
-     *  - Chọn ngẫu nhiên một điểm trong các điểm hợp lệ.
+     * Cách làm:
+     *  - Lọc pixel "banh màu" theo độ rực cao (sat >= 0.5).
+     *  - Xác định tông màu chiếm đa số (hue bucket có nhiều pixel banh nhất).
+     *  - Chỉ giữ pixel banh thuộc tông màu đa số (±1 bucket để dung sai).
+     *  - Với mỗi điểm, tính tỉ lệ pixel banh-majority trong đĩa bán kính 6 px.
+     *    Nếu >= 0.80 -> điểm nằm chắc chắn trên một quả banh majority.
+     *  - Chọn ngẫu nhiên một điểm.
      *
      * @return toạ độ tâm banh trên màn hình, hoặc null nếu không tìm thấy
      */
@@ -751,9 +751,9 @@ class AdSkipperService : AccessibilityService() {
         val y0 = (dh * 0.60f).toInt().coerceIn(0, dh - 1)
         val y1 = (dh * 0.82f).toInt().coerceIn(y0 + 1, dh)
 
-        // Mặt nạ pixel "banh màu": độ rực cao, không phụ thuộc độ sáng.
-        val mask = BooleanArray(dw * dh)
-        var maskCount = 0
+        // Mặt nạ pixel "banh màu" (sat >= 0.5), không phụ thuộc độ sáng.
+        val isBall = BooleanArray(dw * dh)
+        var ballCount = 0
         for (y in y0 until y1) {
             val row = y * dw
             for (x in x0 until x1) {
@@ -766,17 +766,71 @@ class AdSkipperService : AccessibilityService() {
                 val mn = minOf(r, g, b)
                 val sat = (mx - mn).toFloat() / mx
                 if (sat < 0.50f) continue
-                mask[row + x] = true
-                maskCount++
+                isBall[row + x] = true
+                ballCount++
             }
         }
-        if (maskCount < 200) {
-            Log.d(TAG, "Banh: mask quá ít ($maskCount), bỏ qua")
+        if (ballCount < 200) {
+            Log.d(TAG, "Banh: mask quá ít ($ballCount), bỏ qua")
             return null
         }
 
-        // Tìm các điểm nằm chắc chắn trên banh: tỉ lệ pixel banh trong
-        // đĩa bán kính R phải >= 0.80.
+        // Xác định tông màu chiếm đa số (hue bucket 30°) trong các pixel banh.
+        val hueBuckets = IntArray(12)
+        for (y in y0 until y1) {
+            val row = y * dw
+            for (x in x0 until x1) {
+                if (!isBall[row + x]) continue
+                val c = pixels[row + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val hue = computeHue(r, g, b)
+                val bucket = (hue * 12f).toInt().coerceIn(0, 11)
+                hueBuckets[bucket]++
+            }
+        }
+        var dominantBucket = 0
+        var dominantCount = 0
+        for (i in hueBuckets.indices) {
+            if (hueBuckets[i] > dominantCount) {
+                dominantCount = hueBuckets[i]
+                dominantBucket = i
+            }
+        }
+        if (dominantCount < ballCount * 0.15) {
+            Log.d(TAG, "Banh: không có tông màu chiếm đa số, bỏ qua")
+            return null
+        }
+
+        // Mặt nạ chỉ giữ pixel banh thuộc tông màu đa số (±1 bucket dung sai).
+        val mask = BooleanArray(dw * dh)
+        var maskCount = 0
+        for (y in y0 until y1) {
+            val row = y * dw
+            for (x in x0 until x1) {
+                if (!isBall[row + x]) continue
+                val c = pixels[row + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val hue = computeHue(r, g, b)
+                val bucket = (hue * 12f).toInt().coerceIn(0, 11)
+                val diff = kotlin.math.abs(bucket - dominantBucket)
+                val wrapDiff = minOf(diff, 12 - diff)
+                if (wrapDiff <= 1) {
+                    mask[row + x] = true
+                    maskCount++
+                }
+            }
+        }
+        if (maskCount < 100) {
+            Log.d(TAG, "Banh: mask majority quá ít ($maskCount), bỏ qua")
+            return null
+        }
+
+        // Tìm các điểm nằm chắc chắn trên banh majority: tỉ lệ pixel majority
+        // trong đĩa bán kính 6 px phải >= 0.80.
         val radius = 6
         val candidates = ArrayList<Int>()
         for (y in y0 + radius until y1 - radius) {
@@ -801,7 +855,7 @@ class AdSkipperService : AccessibilityService() {
         }
 
         if (candidates.isEmpty()) {
-            Log.d(TAG, "Banh: mask=$maskCount nhưng không có điểm chắc chắn trên banh")
+            Log.d(TAG, "Banh: mask=$maskCount (majority) nhưng không có điểm chắc chắn")
             return null
         }
 
@@ -810,8 +864,28 @@ class AdSkipperService : AccessibilityService() {
         val cy = chosen / dw
         val screenX = (cx / scale).toInt().coerceIn(0, srcW - 1)
         val screenY = (cy / scale).toInt().coerceIn(0, srcH - 1)
-        Log.d(TAG, "Banh: mask=$maskCount, ${candidates.size} điểm hợp lệ, chọn ($screenX,$screenY)")
+        Log.d(
+            TAG,
+            "Banh: majority bucket=$dominantBucket (${dominantCount}px), " +
+                "mask=$maskCount, ${candidates.size} điểm, chọn ($screenX,$screenY)"
+        )
         return Pair(screenX, screenY)
+    }
+
+    /**
+     * Tính hue (0..1) từ RGB.
+     */
+    private fun computeHue(r: Int, g: Int, b: Int): Float {
+        val mx = maxOf(r, g, b)
+        val mn = minOf(r, g, b)
+        if (mx == mn) return 0f
+        val delta = (mx - mn).toFloat()
+        val hue = when (mx) {
+            r -> ((g - b).toFloat() / delta + (if (g < b) 6f else 0f)) / 6f
+            g -> ((b - r).toFloat() / delta + 2f) / 6f
+            else -> ((r - g).toFloat() / delta + 4f) / 6f
+        }
+        return hue
     }
 
     /**
