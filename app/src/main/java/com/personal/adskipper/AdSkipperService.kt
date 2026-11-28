@@ -87,6 +87,27 @@ class AdSkipperService : AccessibilityService() {
             "org.torproject.torbrowser"
         )
 
+        // Quảng cáo kiểu TikTok thường mở một trong các package này.
+        // Nếu đang chơi game mà bị đẩy sang đây -> tự quay lại game.
+        val TIKTOK_PACKAGES = setOf(
+            "com.zhiliaoapp.musically",
+            "com.zhiliaoapp.musically.go",
+            "com.ss.android.ugc.trill",
+            "com.ss.android.ugc.trill.lite",
+            "com.ss.android.ugc.aweme",
+            "com.ss.android.ugc.aweme.lite"
+        )
+
+        // Tên app ngoài thường xuất hiện trong hộp thoại "Cho phép mở ...?".
+        // Chỉ bấm Từ chối khi hộp thoại nhắc đúng các app này, tránh nhầm
+        // popup trong game có chữ "mở" + "cho phép".
+        val EXTERNAL_APP_HINTS = listOf(
+            "tiktok", "trill", "douyin", "musically", "aweme",
+            "play store", "google play", "cửa hàng play", "ch play",
+            "chrome", "trình duyệt", "browser", "facebook", "instagram",
+            "youtube", "zalo"
+        )
+
         // Hộp thoại hệ thống hỏi "Cho phép ... mở TikTok/Ch Play?" do game/ad bật lên.
         // Tự bấm Từ chối để không bị đưa sang app khác.
         val SYSTEM_DIALOG_PACKAGES = setOf(
@@ -166,6 +187,7 @@ class AdSkipperService : AccessibilityService() {
     // Watchdog: quá 2 phút không có tiến triển thật sự thì khởi động lại game.
     private var lastProgressTime = 0L
     private var restartingGame = false
+    private var restartTargetPackage: String? = null
     private val STUCK_TIMEOUT_MS = 2 * 60 * 1000L
 
     // Đếm số lần đã bỏ qua quảng cáo trong session này
@@ -175,6 +197,12 @@ class AdSkipperService : AccessibilityService() {
 
     private var lastOpenDialogDenyTime = 0L
     private val OPEN_DIALOG_DENY_COOLDOWN_MS = 3000L
+
+    // Phát hiện vòng lặp "từ chối hộp thoại / quay lại game" liên tục do quảng cáo.
+    private var externalBurstCount = 0
+    private var externalBurstStartTime = 0L
+    private val EXTERNAL_BURST_WINDOW_MS = 20_000L
+    private val MAX_EXTERNAL_BURST = 3
 
     // Theo dõi app foreground gần nhất để phát hiện bị đưa sang Play Store/web
     private var lastForegroundPackage: String? = null
@@ -381,6 +409,8 @@ class AdSkipperService : AccessibilityService() {
             if (pkg != lastForegroundPackage) {
                 onGameBoard = false
                 resumeBallTapTime = 0
+                // Tránh dùng class của game khác khi vừa chuyển app.
+                lastWindowClassName = null
                 // Chỉ reset mốc tiến triển khi người dùng thực sự quay lại game
                 // sau một khoảng vắng mặt. Nếu chỉ là auto-back vài giây (bị bật
                 // sang Ch Play/web) thì KHÔNG reset, để watchdog vẫn phát hiện
@@ -397,18 +427,63 @@ class AdSkipperService : AccessibilityService() {
         lastForegroundPackage = pkg
     }
 
-    private fun handleAccidentalNavigation(pkg: String, now: Long) {
-        if (!PLAY_STORE_PACKAGES.contains(pkg) && !BROWSER_PACKAGES.contains(pkg)) return
+    private fun isExternalPackage(pkg: String): Boolean =
+        PLAY_STORE_PACKAGES.contains(pkg) ||
+        BROWSER_PACKAGES.contains(pkg) ||
+        TIKTOK_PACKAGES.contains(pkg)
 
-        val target = lastTrackedApp ?: return
-        if (!FRUIT_BLAST_PACKAGES.contains(target)) return
+    /**
+     * Chọn đúng game đang/đã được theo dõi. Ưu tiên package vừa xử lý,
+     * sau đó đến app foreground gần nhất. Không bao giờ trả package ngoài danh sách.
+     */
+    private fun resolveTrackedPackage(preferred: String?): String? {
+        if (!preferred.isNullOrEmpty() && FRUIT_BLAST_PACKAGES.contains(preferred)) return preferred
+        if (!lastTrackedApp.isNullOrEmpty() && FRUIT_BLAST_PACKAGES.contains(lastTrackedApp)) {
+            return lastTrackedApp
+        }
+        if (!lastForegroundPackage.isNullOrEmpty() &&
+            FRUIT_BLAST_PACKAGES.contains(lastForegroundPackage)
+        ) {
+            return lastForegroundPackage
+        }
+        return null
+    }
+
+    /**
+     * Đếm số lần bị đẩy sang app ngoài / bấm Từ chối trong một khoảng ngắn.
+     * Nếu lặp liên tục thì khởi động lại đúng game thay vì bấm mãi.
+     */
+    private fun noteExternalAppBurst(reason: String, now: Long): Boolean {
+        if (now - externalBurstStartTime > EXTERNAL_BURST_WINDOW_MS) {
+            externalBurstStartTime = now
+            externalBurstCount = 0
+        }
+        externalBurstCount++
+        if (externalBurstCount < MAX_EXTERNAL_BURST) return false
+
+        val target = resolveTrackedPackage(lastTrackedApp)
+        externalBurstCount = 0
+        externalBurstStartTime = 0L
+        if (target != null) {
+            log("⚠️ $reason lặp $MAX_EXTERNAL_BURST lần — khởi động lại $target")
+            restartTrackedGame(target, reason)
+            return true
+        }
+        return false
+    }
+
+    private fun handleAccidentalNavigation(pkg: String, now: Long) {
+        if (!isExternalPackage(pkg)) return
+
+        val target = resolveTrackedPackage(lastTrackedApp) ?: return
         // Chỉ tự quay lại nếu game vừa được dùng gần đây, tránh cướp quyền
-        // điều hướng khi người dùng chủ động mở trình duyệt/Ch Play.
+        // điều hướng khi người dùng chủ động mở trình duyệt/TikTok.
         if (now - lastTrackedAppTime > AUTO_BACK_WINDOW_MS) return
         if (now - lastBackTime < BACK_COOLDOWN_MS) return
 
         lastBackTime = now
         Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại $target")
+        if (noteExternalAppBurst("Bị đẩy sang $pkg liên tục", now)) return
         handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 300)
     }
 
@@ -429,45 +504,88 @@ class AdSkipperService : AccessibilityService() {
         restartTrackedGame(tracked, "Quá 2 phút không có tiến triển")
     }
 
+    /**
+     * Đóng quảng cáo "1/3" bằng cách mở đa nhiệm, vuốt tắt card, rồi mở lại
+     * ĐÚNG game đã xử lý (Orb Quest -> Orb Quest, Crystal Blast -> Crystal Blast).
+     */
     private fun restartTrackedGame(pkg: String, reason: String) {
         if (restartingGame) return
+        val target = resolveTrackedPackage(pkg) ?: run {
+            Log.w(TAG, "Không xác định được game để khởi động lại (nhận $pkg)")
+            return
+        }
         restartingGame = true
+        restartTargetPackage = target
         markProgress()
         onGameBoard = false
         resumeBallTapTime = 0
         screenshotInFlight = false
-        log("⚠️ $reason — khởi động lại $pkg")
+        lastAdStartTime = 0L
+        if (isMutedForAd) restoreVolumeAfterAd()
+        log("⚠️ $reason — mở đa nhiệm, vuốt tắt và mở lại $target")
 
-        performGlobalAction(GLOBAL_ACTION_HOME)
+        // 1) Mở đa nhiệm (nếu máy không hỗ trợ thì về Home).
+        if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) {
+            performGlobalAction(GLOBAL_ACTION_HOME)
+        }
 
         handler.postDelayed({
-            try {
-                val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                am.killBackgroundProcesses(pkg)
-            } catch (e: Exception) {
-                Log.w(TAG, "killBackgroundProcesses lỗi: ${e.message}")
-            }
+            // 2) Vuốt tắt card đang focus trong đa nhiệm.
+            swipeUpToDismissRecentCard()
 
             handler.postDelayed({
+                // 3) Dọn tiến trình còn lại của đúng game này.
                 try {
-                    val launch = packageManager.getLaunchIntentForPackage(pkg)
-                    if (launch != null) {
-                        launch.addFlags(
-                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                        )
-                        startActivity(launch)
-                        log("🔄 Đã khởi động lại $pkg")
-                    } else {
-                        log("❌ Không tìm thấy app $pkg để khởi động lại")
-                    }
+                    val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                    am.killBackgroundProcesses(target)
                 } catch (e: Exception) {
-                    Log.w(TAG, "Khởi động lại game lỗi: ${e.message}")
-                } finally {
-                    restartingGame = false
-                    markProgress()
+                    Log.w(TAG, "killBackgroundProcesses lỗi: ${e.message}")
                 }
-            }, 1500)
-        }, 900)
+
+                handler.postDelayed({
+                    try {
+                        // 4) Mở lại đúng package đã lưu từ đầu sequence.
+                        val launch = packageManager.getLaunchIntentForPackage(target)
+                        if (launch != null) {
+                            launch.addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                            )
+                            startActivity(launch)
+                            log("🔄 Đã mở lại ${restartTargetPackage ?: target} (đúng game trước đó)")
+                        } else {
+                            log("❌ Không tìm thấy $target để mở lại")
+                        }
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Khởi động lại game lỗi: ${e.message}")
+                    } finally {
+                        restartingGame = false
+                        restartTargetPackage = null
+                        lastWindowClassName = null
+                        resumeBallTapTime = System.currentTimeMillis() + RESUME_BALL_TAP_DELAY
+                        markProgress()
+                    }
+                }, 1200)
+            }, 800)
+        }, 700)
+    }
+
+    /** Vuốt card đang focus trong màn hình đa nhiệm lên trên để tắt nó. */
+    private fun swipeUpToDismissRecentCard() {
+        try {
+            val dm = resources.displayMetrics
+            val w = dm.widthPixels
+            val h = dm.heightPixels
+            if (w <= 0 || h <= 0) return
+            val path = Path().apply {
+                moveTo(w * 0.50f, h * 0.72f)
+                lineTo(w * 0.52f, h * 0.22f)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0, 280)
+            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
+            Log.d(TAG, "Đã vuốt tắt card trong đa nhiệm")
+        } catch (e: Exception) {
+            Log.w(TAG, "Vuốt đa nhiệm lỗi: ${e.message}")
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -551,20 +669,10 @@ class AdSkipperService : AccessibilityService() {
         if (closeButton == null && adWindow) {
             closeButton = AdDetector.findPositionBasedCloseButton(root)
         }
-        // Fallback cuối cho popup feedback "Bạn thích quảng cáo này chứ?":
-        // nếu không tìm được nút X, tap trực tiếp góc trên phải.
+        // Popup feedback / icon feedback: KHÔNG bấm bừa vào góc trên phải —
+        // đó thường là biểu tượng "đánh giá/quảng cáo này?" chứ không phải nút X.
         if (closeButton == null && adWindow && AdDetector.hasFeedbackPopup(root)) {
-            val dm = resources.displayMetrics
-            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
-                val x = (dm.widthPixels * 0.92f).toInt()
-                val y = (dm.heightPixels * 0.07f).toInt()
-                dispatchTap(x, y)
-                lastClickTime = now
-                resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
-                onGameBoard = false
-                onAdSkipped(pkg, windowClass)
-                return
-            }
+            Log.d(TAG, "Bỏ qua popup feedback (không bấm icon feedback)")
         }
         if (closeButton != null) {
             if (now - lastClickTime >= MIN_CLICK_INTERVAL) {
@@ -1003,6 +1111,8 @@ class AdSkipperService : AccessibilityService() {
             listOf("allow", "cho phép", "deny", "từ chối", "always allow", "luôn cho phép")
         )
         if (!hasAllow) return false
+        // Phải nhắc đúng app ngoài (TikTok/Ch Play/...) — tránh nhầm popup trong game.
+        if (!hasAnyText(root, EXTERNAL_APP_HINTS)) return false
 
         // Ưu tiên nút phủ định chuẩn của Android (android:id/button2)
         val byId = try {
@@ -1014,6 +1124,7 @@ class AdSkipperService : AccessibilityService() {
         if (negativeById != null && performClickOnNode(negativeById)) {
             lastClickTime = System.currentTimeMillis()
             lastOpenDialogDenyTime = System.currentTimeMillis()
+            noteExternalAppBurst("Hộp thoại mở app khác lặp liên tục", now)
             markProgress()
             log("Đã bấm Từ chối hộp thoại mở app khác")
             return true
@@ -1035,6 +1146,7 @@ class AdSkipperService : AccessibilityService() {
                     if (performClickOnNode(node)) {
                         lastClickTime = System.currentTimeMillis()
                         lastOpenDialogDenyTime = System.currentTimeMillis()
+                        noteExternalAppBurst("Hộp thoại mở app khác lặp liên tục", now)
                         markProgress()
                         log("Đã bấm Từ chối hộp thoại mở app khác")
                         return true

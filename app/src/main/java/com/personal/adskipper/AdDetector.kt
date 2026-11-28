@@ -33,6 +33,16 @@ object AdDetector {
     )
 
     /**
+     * Dấu hiệu của biểu tượng/phản hồi feedback (icon tim, thumbs, form đánh giá...).
+     * KHÔNG được coi là nút đóng quảng cáo dù nằm ở góc trên.
+     */
+    private val FEEDBACK_NODE_HINTS = listOf(
+        "feedback", "phản hồi", "góp ý", "đánh giá", "rate us", "rating",
+        "thích quảng cáo", "like this ad", "dislike", "không thích",
+        "bạn thích", "do you like", "what do you think", "tell us"
+    )
+
+    /**
      * Text chắc chắn là nút đóng/bỏ qua quảng cáo.
      * So khớp CHÍNH XÁC sau khi trim + lowercase.
      */
@@ -198,7 +208,7 @@ object AdDetector {
             } catch (_: Exception) {
                 emptyList()
             }
-            val match = nodes.firstOrNull { it.isVisibleToUser }
+            val match = nodes.firstOrNull { it.isVisibleToUser && !isFeedbackNode(it) }
             if (match != null) return match
         }
 
@@ -210,7 +220,7 @@ object AdDetector {
                 emptyList()
             }
             val match = nodes.firstOrNull {
-                it.isVisibleToUser && normalize(it.text?.toString()) == text
+                it.isVisibleToUser && !isFeedbackNode(it) && normalize(it.text?.toString()) == text
             }
             if (match != null) return match
         }
@@ -267,6 +277,8 @@ object AdDetector {
         rootRect: Rect
     ): Boolean {
         if (!node.isClickable || !node.isVisibleToUser) return false
+        // Biểu tượng feedback không phải nút đóng, dù có id dạng close_iv hay nằm ở góc.
+        if (isFeedbackNode(node)) return false
 
         val text = normalize(node.text?.toString())
         if (text.isNotEmpty()) {
@@ -313,6 +325,7 @@ object AdDetector {
     private fun idLooksLikeClose(viewIdRaw: String?): Boolean {
         val viewId = viewIdRaw?.lowercase() ?: return false
         if (viewId.isEmpty()) return false
+        if (FEEDBACK_NODE_HINTS.any { viewId.contains(it) }) return false
 
         if (CLOSE_BUTTON_RESOURCE_IDS.any { viewId.endsWith(it) }) return true
 
@@ -484,6 +497,23 @@ object AdDetector {
         }
         return false
     }
+    /**
+     * Node này có phải biểu tượng/khu vực feedback không (text, content-desc, resource-id).
+     */
+    private fun isFeedbackNode(node: AccessibilityNodeInfo): Boolean {
+        val text = normalize(node.text?.toString())
+        val desc = normalize(node.contentDescription?.toString())
+        val id = normalize(node.viewIdResourceName)
+        return FEEDBACK_NODE_HINTS.any { hint ->
+            (text.isNotEmpty() && text.contains(hint)) ||
+            (desc.isNotEmpty() && desc.contains(hint)) ||
+            (id.isNotEmpty() && id.contains(hint))
+        }
+    }
+
+    /**
+     * Phát hiện popup feedback cả khi chỉ có icon (không có text dễ thấy).
+     */
     fun hasFeedbackPopup(rootNode: AccessibilityNodeInfo?): Boolean {
         if (rootNode == null) return false
         for (kw in FEEDBACK_POPUP_TEXTS) {
@@ -494,7 +524,18 @@ object AdDetector {
             }
             if (nodes.any { it.isVisibleToUser }) return true
         }
-        return false
+        // Quét sâu theo content-desc / resource-id để bắt icon feedback.
+        var budget = 300
+        fun visit(node: AccessibilityNodeInfo?, depth: Int): Boolean {
+            if (node == null || depth > 20 || budget <= 0) return false
+            budget--
+            if (node.isVisibleToUser && isFeedbackNode(node)) return true
+            for (i in 0 until node.childCount) {
+                if (visit(node.getChild(i), depth + 1)) return true
+            }
+            return false
+        }
+        return visit(rootNode, 0)
     }
 
     /**
@@ -515,7 +556,7 @@ object AdDetector {
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 20 || budget <= 0) return
             budget--
-            if (node.isClickable && node.isVisibleToUser) {
+            if (node.isClickable && node.isVisibleToUser && !isFeedbackNode(node)) {
                 val r = Rect()
                 node.getBoundsInScreen(r)
                 val w = r.width()
