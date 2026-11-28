@@ -19,6 +19,15 @@ import kotlin.math.abs
 object AdDetector {
 
     /**
+     * Text kiểu "Bỏ qua sau 5s", "Skip in 5", "Đóng 3" — đây là nút bỏ qua
+     * có đếm ngược, vẫn phải bấm được.
+     */
+    private val CLOSE_COUNTDOWN_REGEX = Regex(
+        "^(skip|bỏ qua|close|đóng|tắt)(?![a-zà-ỹ]).{0,24}\\d{1,3}\\s*(s|giây|sec|seconds?)?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
      * Text chắc chắn là nút đóng/bỏ qua quảng cáo.
      * So khớp CHÍNH XÁC sau khi trim + lowercase.
      */
@@ -229,12 +238,14 @@ object AdDetector {
         val text = normalize(node.text?.toString())
         if (text.isNotEmpty()) {
             if (STRONG_CLOSE_TEXTS.contains(text)) return true
+            if (CLOSE_COUNTDOWN_REGEX.matches(text)) return true
             if (allowWeakTexts && WEAK_CLOSE_TEXTS.contains(text)) return true
         }
 
         val desc = normalize(node.contentDescription?.toString())
         if (desc.isNotEmpty()) {
             if (STRONG_CLOSE_TEXTS.contains(desc)) return true
+            if (CLOSE_COUNTDOWN_REGEX.matches(desc)) return true
             if (allowWeakTexts && WEAK_CLOSE_TEXTS.contains(desc)) return true
             // content-desc kiểu "Close ad", "Skip video"
             if (STRONG_CLOSE_TEXTS.any { desc.startsWith("$it ") || desc.endsWith(" $it") }) {
