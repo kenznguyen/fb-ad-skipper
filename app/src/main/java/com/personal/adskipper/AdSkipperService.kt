@@ -32,7 +32,9 @@ class AdSkipperService : AccessibilityService() {
         val FRUIT_BLAST_PACKAGES = setOf(
             "com.bigfish.fruitblast",
             "com.playflock.fruitblastpop",
-            "com.bigfishgames.fruitblastpopgoogleF2P"
+            "com.bigfishgames.fruitblastpopgoogleF2P",
+            // Fruit Blast trên máy này (đã chẩn đoán qua wireless debugging)
+            "com.funnyvideo.cgame.fruitblast"
         )
 
         // Broadcast action để cập nhật UI
