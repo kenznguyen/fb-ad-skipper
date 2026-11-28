@@ -25,15 +25,6 @@ import java.util.Locale
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-/**
- * Ứng viên "banh màu" sau khi phân tích ảnh chụp màn hình.
- * Toạ độ tính theo ảnh thu nhỏ (targetW = 270 px).
- */
-private data class BallCandidate(
-    val cx: Int,
-    val cy: Int,
-    val area: Int
-)
 
 /**
  * AdSkipperService: Accessibility Service chính
@@ -653,16 +644,16 @@ class AdSkipperService : AccessibilityService() {
     }
 
     /**
-     * Phân tích ảnh chụp màn hình để tìm các quả banh màu trong khay banh (ammo)
+     * Phân tích ảnh chụp màn hình để tìm một quả banh màu trong khay banh (ammo)
      * ở nửa dưới màn hình Orb Quest.
      *
-     * Cách làm:
-     *  - Lọc pixel "banh màu" theo tông màu (vàng kim / xanh ngọc) và độ rực.
-     *    KHÔNG dựa vào độ sáng, vì màn hình có thể bị lớp phủ làm tối đi.
-     *  - Co (erosion) để chỉ giữ phần lõi bên trong mỗi quả banh, tránh bấm
-     *    trúng khe tối giữa các quả banh đang xếp sát nhau.
-     *  - Gom cụm lõi liên thông, mỗi cụm đủ lớn là một quả banh.
-     *  - Chọn ngẫu nhiên một quả banh trong số đó.
+     * Cách làm (hiệu chuẩn trên ảnh chụp thật, kể cả khi màn hình bị làm tối):
+     *  - Lọc pixel "banh màu" theo độ rực cao (sat >= 0.5). Banh nhiều màu
+     *    (vàng, xanh, hồng, lục...) đều rực; nền khay tím có sat ~0.38.
+     *    KHÔNG dựa vào độ sáng.
+     *  - Với mỗi điểm, tính tỉ lệ pixel banh trong đĩa bán kính 10 px.
+     *    Nếu >= 0.80 → điểm nằm chắc chắn trên một quả banh.
+     *  - Chọn ngẫu nhiên một điểm trong các điểm hợp lệ.
      *
      * @return toạ độ tâm banh trên màn hình, hoặc null nếu không tìm thấy
      */
@@ -671,7 +662,6 @@ class AdSkipperService : AccessibilityService() {
         val srcH = bitmap.height
         if (srcW <= 0 || srcH <= 0) return null
 
-        // Thu nhỏ ảnh để phân tích nhanh
         val targetW = 270
         val scale = targetW.toFloat() / srcW
         val dw = targetW
@@ -687,8 +677,7 @@ class AdSkipperService : AccessibilityService() {
         val y0 = (dh * 0.60f).toInt().coerceIn(0, dh - 1)
         val y1 = (dh * 0.82f).toInt().coerceIn(y0 + 1, dh)
 
-        // Mặt nạ pixel "banh màu": độ rực cao + tông vàng kim hoặc xanh ngọc.
-        // Bỏ qua độ sáng để vẫn nhận ra banh khi màn hình bị làm tối/mờ.
+        // Mặt nạ pixel "banh màu": độ rực cao, không phụ thuộc độ sáng.
         val mask = BooleanArray(dw * dh)
         var maskCount = 0
         for (y in y0 until y1) {
@@ -699,121 +688,55 @@ class AdSkipperService : AccessibilityService() {
                 val g = (c shr 8) and 0xFF
                 val b = c and 0xFF
                 val mx = maxOf(r, g, b)
-                if (mx < 25) continue
+                if (mx < 40) continue
                 val mn = minOf(r, g, b)
                 val sat = (mx - mn).toFloat() / mx
-                if (sat < 0.40f) continue
-                val gold = (r - b) >= 30 && r >= g - 5
-                val teal = (g - r) >= 25 && (b - r) >= 20 &&
-                           kotlin.math.abs(b - g) <= 32
-                if (!gold && !teal) continue
+                if (sat < 0.50f) continue
                 mask[row + x] = true
                 maskCount++
             }
         }
-        if (maskCount < 400) {
+        if (maskCount < 200) {
             Log.d(TAG, "Banh: mask quá ít ($maskCount), bỏ qua")
             return null
         }
 
-        // Co bán kính 4 (2 lượt ngang/dọc) để giữ lõi bên trong mỗi quả banh
-        val radius = 4
-        val tmp = BooleanArray(dw * dh)
-        for (y in y0 until y1) {
+        // Tìm các điểm nằm chắc chắn trên banh: tỉ lệ pixel banh trong
+        // đĩa bán kính R phải >= 0.80.
+        val radius = 10
+        val candidates = ArrayList<Int>()
+        for (y in y0 + radius until y1 - radius) {
             val row = y * dw
-            for (x in x0 until x1) {
-                if (!mask[row + x]) continue
-                val lx = maxOf(x0, x - radius)
-                val rx = minOf(x1 - 1, x + radius)
-                if (rx - lx < radius * 2) continue
-                var ok = true
-                for (xx in lx..rx) {
-                    if (!mask[row + xx]) { ok = false; break }
+            for (x in x0 + radius until x1 - radius) {
+                var n = 0
+                var tot = 0
+                for (dy in -radius..radius) {
+                    val yy = y + dy
+                    val yRow = yy * dw
+                    for (dx in -radius..radius) {
+                        if (dx * dx + dy * dy > radius * radius) continue
+                        val xx = x + dx
+                        tot++
+                        if (mask[yRow + xx]) n++
+                    }
                 }
-                if (ok) tmp[row + x] = true
-            }
-        }
-        val eroded = BooleanArray(dw * dh)
-        for (y in y0 until y1) {
-            val row = y * dw
-            for (x in x0 until x1) {
-                if (!tmp[row + x]) continue
-                val ty = maxOf(y0, y - radius)
-                val by = minOf(y1 - 1, y + radius)
-                if (by - ty < radius * 2) continue
-                var ok = true
-                for (yy in ty..by) {
-                    if (!tmp[yy * dw + x]) { ok = false; break }
+                if (tot > 0 && n.toFloat() / tot >= 0.80f) {
+                    candidates.add(row + x)
                 }
-                if (ok) eroded[row + x] = true
             }
         }
 
-        // Gom các lõi liên thông -> mỗi cụm là một quả banh
-        val visited = BooleanArray(dw * dh)
-        val queue = IntArray(dw * dh)
-        val clusters = ArrayList<BallCandidate>()
-        for (y in y0 until y1) {
-            val row = y * dw
-            for (x in x0 until x1) {
-                val start = row + x
-                if (!eroded[start] || visited[start]) continue
-
-                var head = 0
-                var tail = 0
-                queue[tail++] = start
-                visited[start] = true
-                var count = 0
-
-                while (head < tail) {
-                    val cur = queue[head++]
-                    val cx = cur % dw
-                    val cy = cur / dw
-                    count++
-
-                    if (cx > x0) {
-                        val ni = cur - 1
-                        if (eroded[ni] && !visited[ni]) { visited[ni] = true; queue[tail++] = ni }
-                    }
-                    if (cx + 1 < x1) {
-                        val ni = cur + 1
-                        if (eroded[ni] && !visited[ni]) { visited[ni] = true; queue[tail++] = ni }
-                    }
-                    if (cy > y0) {
-                        val ni = cur - dw
-                        if (eroded[ni] && !visited[ni]) { visited[ni] = true; queue[tail++] = ni }
-                    }
-                    if (cy + 1 < y1) {
-                        val ni = cur + dw
-                        if (eroded[ni] && !visited[ni]) { visited[ni] = true; queue[tail++] = ni }
-                    }
-                }
-
-                // Lõi banh thật thường ~90-250 px ở ảnh 270 px; nhiễu < 40
-                if (count < 40) continue
-
-                // Chọn 1 pixel ngẫu nhiên trong lõi (chắc chắn nằm trong banh,
-                // an toàn hơn tâm cụm nếu hai banh bị dính nhau).
-                val chosen = queue[(Math.random() * count).toInt()]
-                clusters.add(
-                    BallCandidate(
-                        cx = chosen % dw,
-                        cy = chosen / dw,
-                        area = count
-                    )
-                )
-            }
-        }
-
-        if (clusters.isEmpty()) {
-            Log.d(TAG, "Banh: mask=$maskCount nhưng không có cụm đủ lớn")
+        if (candidates.isEmpty()) {
+            Log.d(TAG, "Banh: mask=$maskCount nhưng không có điểm chắc chắn trên banh")
             return null
         }
 
-        val pick = clusters[(Math.random() * clusters.size).toInt()]
-        val screenX = (pick.cx / scale).toInt().coerceIn(0, srcW - 1)
-        val screenY = (pick.cy / scale).toInt().coerceIn(0, srcH - 1)
-        Log.d(TAG, "Banh: mask=$maskCount, ${clusters.size} cụm, chọn cụm area=${pick.area} -> ($screenX,$screenY)")
+        val chosen = candidates[(Math.random() * candidates.size).toInt()]
+        val cx = chosen % dw
+        val cy = chosen / dw
+        val screenX = (cx / scale).toInt().coerceIn(0, srcW - 1)
+        val screenY = (cy / scale).toInt().coerceIn(0, srcH - 1)
+        Log.d(TAG, "Banh: mask=$maskCount, ${candidates.size} điểm hợp lệ, chọn ($screenX,$screenY)")
         return Pair(screenX, screenY)
     }
 
