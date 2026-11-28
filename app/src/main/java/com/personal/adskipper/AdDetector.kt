@@ -1,48 +1,54 @@
 package com.personal.adskipper
 
+import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
+import kotlin.math.abs
 
 /**
- * AdDetector: Logic phát hiện nút đóng/bỏ qua quảng cáo
- * trong cây UI của Fruit Blast.
+ * AdDetector: Logic phát hiện nút đóng/bỏ qua quảng cáo và popup nhận thưởng
+ * trong cây Accessibility Node.
  *
  * Hỗ trợ nhiều SDK quảng cáo phổ biến:
  * - Google AdMob
- * - Unity Ads
- * - IronSource
- * - Vungle
- * - Facebook Audience Network
- * - AppLovin
+ * - Unity Ads / IronSource / Vungle
+ * - Facebook Audience Network / AppLovin
+ * - ByteDance/Pangle (Orb Quest)
+ * - MBridge/Mintegral (Orb Quest)
+ * - SmartDigiMkt
  */
 object AdDetector {
 
     /**
-     * Danh sách các text/label thường xuất hiện trên nút đóng quảng cáo.
-     * So sánh không phân biệt hoa thường.
+     * Text chắc chắn là nút đóng/bỏ qua quảng cáo.
+     * So khớp CHÍNH XÁC sau khi trim + lowercase.
      */
-    private val CLOSE_BUTTON_TEXTS = setOf(
-        // Tiếng Anh phổ biến
-        "skip", "skip ad", "skip ads", "skip video",
+    private val STRONG_CLOSE_TEXTS = setOf(
+        "skip", "skip ad", "skip ads", "skip video", "skip in",
         "close", "close ad", "close ads",
         "x", "×", "✕", "✗", "✖",
-        "dismiss", "done", "no thanks", "not now",
-        "continue", "resume", "got it",
-        // Ký tự Unicode đặc biệt
         "\u00D7", "\u2715", "\u2716", "\u2717", "\u2718",
-        // Tiếng Việt
-        "bỏ qua", "đóng", "tiếp tục", "xong"
+        "dismiss",
+        "bỏ qua", "bỏ qua qc", "bỏ qua quảng cáo",
+        "đóng", "đóng qc", "đóng quảng cáo", "tắt", "tắt qc"
     )
 
     /**
-     * Danh sách resource ID thường dùng cho nút đóng quảng cáo.
-     * Lấy từ các SDK quảng cáo phổ biến.
+     * Text chỉ coi là nút đóng khi đang ở cửa sổ quảng cáo
+     * (tránh bấm nhầm "Tiếp tục" trên màn hình game).
+     */
+    private val WEAK_CLOSE_TEXTS = setOf(
+        "continue", "resume", "done", "no thanks", "not now", "got it", "later",
+        "tiếp tục", "xong", "để sau", "không phải bây giờ"
+    )
+
+    /**
+     * Resource ID đầy đủ của nút đóng ở các SDK quảng cáo phổ biến.
      */
     private val CLOSE_BUTTON_RESOURCE_IDS = setOf(
         // Google AdMob
         "com.google.android.gms:id/close_button",
         // Unity Ads
         "com.unity3d.ads.video:id/close_button",
-        "unity_close_button",
         // IronSource
         "com.ironsource.sdk:id/close_button",
         // Vungle
@@ -51,75 +57,158 @@ object AdDetector {
         "com.applovin.sdk:id/applovin_close_button",
         // Facebook AN
         "com.facebook.ads:id/ad_close_button",
-        // Pattern chung
-        "close_button", "closeButton", "btnClose",
-        "skip_button", "skipButton", "btnSkip",
-        "close_ad", "skip_ad",
-        // MBridge/Mintegral (Orb Quest)
-        "mbridge_video_close", "mbridge_close",
-        // SmartDigiMkt (Fruit Blast)
-        "close_iv", "close_iv_view", "iv_close", "btn_close",
         // ByteDance/Pangle
-        "tt_video_close", "tt_close_btn"
+        "tt_video_close", "tt_close_btn",
+        // MBridge/Mintegral
+        "mbridge_video_close", "mbridge_close",
+        // SmartDigiMkt
+        "close_iv", "close_iv_view", "iv_close", "btn_close"
     )
+
+    /**
+     * Dấu hiệu nhận biết SDK quảng cáo trong resource-id / class name.
+     * KHÔNG dùng chữ "ad" đơn lẻ vì rất dễ khớp nhầm
+     * (download, shadow, header, adapter...).
+     */
+    private val AD_SDK_HINTS = listOf(
+        "bytedance", "pangle", "mbridge", "mintegral", "applovin", "unityads",
+        "ironsource", "vungle", "smartdigimkt", "chartboost", "adcolony",
+        "inmobi", "startapp", "tapjoy", "mopub", "fyber", "smaato",
+        "baidu.mobads", "qq.e", "kwad", "kuaishou", "gdt",
+        // ByteDance/Pangle dùng id dạng tt_video_*, tt_reward_*
+        "tt_video", "tt_reward", "tt_ad_", "tt_playable", "reward_express"
+    )
+
+    /**
+     * Dấu hiệu class activity của quảng cáo.
+     */
+    private val AD_CLASS_HINTS = listOf(
+        "com.google.android.gms.ads.adactivity",
+        "com.unity3d.ads",
+        "com.ironsource",
+        "com.vungle",
+        "com.applovin",
+        "com.facebook.ads",
+        "com.smartdigimkt",
+        "com.bytedance.sdk.openadsdk",
+        "com.mbridge.msdk",
+        "com.pangle",
+        "com.mintegral",
+        "com.chartboost",
+        "com.adcolony",
+        "com.inmobi",
+        "com.startapp",
+        "com.tapjoy",
+        "com.fyber",
+        "com.smaato",
+        "com.mopub",
+        "rewardvideo", "rewardedvideo", "interstitial",
+        "fullscreenad", "expressvideo", "ttreward", "adactivity"
+    )
+
+    /**
+     * Text đếm ngược kiểu "Bỏ qua sau 5s", "Skip in 5", "Ad 5s".
+     * Chỉ dùng cho text ngắn để tránh khớp nhầm nội dung dài.
+     */
+    private val COUNTDOWN_REGEX = Regex(
+        "(?<![a-zà-ỹ])(skip|bỏ qua|close|đóng|quảng cáo|advertisement|ad)(?![a-zà-ỹ])\\s*(in|sau|after)?\\s*\\d{1,3}\\s*(s|giây|sec|seconds?)?",
+        RegexOption.IGNORE_CASE
+    )
+
+    /**
+     * Từ khóa nút NHẬN THƯỞNG — nút này ĐƯỢC bấm để nhận, KHÔNG phải nút tắt.
+     */
+    private val CLAIM_REWARD_TEXTS = listOf(
+        "nhận", "nhận thêm", "nhận quà", "nhận thưởng", "nhận ngay",
+        "nhận +", "nhận miễn phí",
+        "claim", "claim reward", "collect", "collect reward",
+        "receive", "get reward"
+    )
+
+    private val REWARD_TITLE_KEYWORDS = listOf(
+        "phần thưởng", "nhận thêm", "nhận quà", "nhận thưởng", "thưởng",
+        "free gift", "gift", "quà", "chúc mừng"
+    )
+
+    private fun normalize(raw: String?): String = raw?.trim()?.lowercase() ?: ""
 
     /**
      * Tìm nút đóng quảng cáo trong cây Accessibility Node.
      *
      * @param rootNode Node gốc của cửa sổ hiện tại
      * @param allowEmptySquare Trong cửa sổ quảng cáo, cho phép nút X nhỏ vuông
-     *   KHÔNG có text (nhiều SDK quảng cáo vẽ X rỗng chữ, vd SmartDigiMkt ATPortrait)
-     * @return AccessibilityNodeInfo của nút đóng nếu tìm thấy, null nếu không
+     *   KHÔNG có text (nhiều SDK vẽ X bằng hình ảnh).
+     * @param allowWeakTexts Cho phép các text yếu như "Continue"/"Done" —
+     *   chỉ nên bật khi chắc chắn đang ở cửa sổ quảng cáo.
      */
     fun findCloseButton(
         rootNode: AccessibilityNodeInfo?,
-        allowEmptySquare: Boolean = false
+        allowEmptySquare: Boolean = false,
+        allowWeakTexts: Boolean = false
     ): AccessibilityNodeInfo? {
         if (rootNode == null) return null
 
-        // Thử tìm theo resource ID trước (nhanh và chính xác nhất)
+        // 1) Tìm theo resource ID đầy đủ (nhanh và chính xác nhất)
         for (resourceId in CLOSE_BUTTON_RESOURCE_IDS) {
-            val nodes = rootNode.findAccessibilityNodeInfosByViewId(resourceId)
-            if (nodes.isNotEmpty()) {
-                val clickable = nodes.firstOrNull { it.isClickable && it.isVisibleToUser }
-                if (clickable != null) return clickable
+            if (!resourceId.contains('/')) continue // ID rút gọn xử lý ở bước đệ quy
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByViewId(resourceId)
+            } catch (_: Exception) {
+                emptyList()
             }
+            val match = nodes.firstOrNull { it.isVisibleToUser }
+            if (match != null) return match
         }
 
-        // Tìm theo text
-        for (text in CLOSE_BUTTON_TEXTS) {
-            val nodes = rootNode.findAccessibilityNodeInfosByText(text)
-            if (nodes.isNotEmpty()) {
-                val clickable = nodes.firstOrNull {
-                    it.isClickable && it.isVisibleToUser &&
-                    it.text?.toString()?.trim()?.lowercase() == text.lowercase()
-                }
-                if (clickable != null) return clickable
+        // 2) Tìm theo text chắc chắn
+        for (text in STRONG_CLOSE_TEXTS) {
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(text)
+            } catch (_: Exception) {
+                emptyList()
             }
+            val match = nodes.firstOrNull {
+                it.isVisibleToUser && normalize(it.text?.toString()) == text
+            }
+            if (match != null) return match
         }
 
-        // Tìm đệ quy sâu hơn trong cây node
-        return findCloseButtonRecursive(rootNode, depth = 0, allowEmptySquare = allowEmptySquare)
+        // 3) Duyệt đệ quy (resource-id rút gọn, content-desc, nút X rỗng)
+        val rootRect = Rect()
+        rootNode.getBoundsInScreen(rootRect)
+        val budget = intArrayOf(400)
+        return findCloseButtonRecursive(
+            rootNode,
+            depth = 0,
+            allowEmptySquare = allowEmptySquare,
+            allowWeakTexts = allowWeakTexts,
+            rootRect = rootRect,
+            budget = budget
+        )
     }
 
     /**
      * Duyệt đệ quy cây node để tìm nút đóng quảng cáo.
-     * Giới hạn độ sâu để tránh vòng lặp vô tận.
+     * Giới hạn độ sâu + số node để tránh vòng lặp và quá tải.
      */
     private fun findCloseButtonRecursive(
         node: AccessibilityNodeInfo?,
         depth: Int,
-        allowEmptySquare: Boolean
+        allowEmptySquare: Boolean,
+        allowWeakTexts: Boolean,
+        rootRect: Rect,
+        budget: IntArray
     ): AccessibilityNodeInfo? {
-        if (node == null || depth > 15) return null
+        if (node == null || depth > 15 || budget[0] <= 0) return null
+        budget[0]--
 
-        // Kiểm tra node hiện tại
-        if (isCloseButton(node, allowEmptySquare)) return node
+        if (isCloseButton(node, allowEmptySquare, allowWeakTexts, rootRect)) return node
 
-        // Duyệt các node con
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val result = findCloseButtonRecursive(child, depth + 1, allowEmptySquare)
+            val result = findCloseButtonRecursive(
+                child, depth + 1, allowEmptySquare, allowWeakTexts, rootRect, budget
+            )
             if (result != null) return result
         }
 
@@ -129,58 +218,100 @@ object AdDetector {
     /**
      * Kiểm tra xem một node có phải là nút đóng quảng cáo không.
      */
-    private fun isCloseButton(node: AccessibilityNodeInfo, allowEmptySquare: Boolean): Boolean {
+    private fun isCloseButton(
+        node: AccessibilityNodeInfo,
+        allowEmptySquare: Boolean,
+        allowWeakTexts: Boolean,
+        rootRect: Rect
+    ): Boolean {
         if (!node.isClickable || !node.isVisibleToUser) return false
 
-        // Kiểm tra text
-        val text = node.text?.toString()?.trim()?.lowercase() ?: ""
-        if (text.isNotEmpty() && CLOSE_BUTTON_TEXTS.any { it.lowercase() == text }) return true
+        val text = normalize(node.text?.toString())
+        if (text.isNotEmpty()) {
+            if (STRONG_CLOSE_TEXTS.contains(text)) return true
+            if (allowWeakTexts && WEAK_CLOSE_TEXTS.contains(text)) return true
+        }
 
-        // Kiểm tra content description (mô tả cho accessibility)
-        val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
-        if (desc.isNotEmpty() && CLOSE_BUTTON_TEXTS.any { desc.contains(it.lowercase()) }) return true
-
-        // Kiểm tra resource ID
-        val viewId = (node.viewIdResourceName ?: "").lowercase()
-        if (CLOSE_BUTTON_RESOURCE_IDS.any { viewId.endsWith(it.lowercase()) || viewId == it.lowercase() }) return true
-        // Tên id chứa "close"/"skip" (vd SmartDigiMkt: ...close..., ...skip...)
-        if (viewId.contains("close") || viewId.contains("skip")) return true
-
-        // Kiểm tra nút nhỏ hình vuông (thường là nút X đóng quảng cáo)
-        // Các nút X của quảng cáo thường có kích thước 30dp-60dp.
-        // Node có glyph X rõ ràng luôn tính; node rỗng chữ CHỈ tính khi đang ở
-        // cửa sổ quảng cáo (allowEmptySquare) để tránh bấm nhầm popup khác.
-        val hasXGlyph = text == "x" || text == "×" || text == "✕" || text == "✗" || text == "✖"
-        if (hasXGlyph || (allowEmptySquare && text.isEmpty())) {
-            val bounds = android.graphics.Rect()
-            node.getBoundsInScreen(bounds)
-            val width = bounds.width()
-            val height = bounds.height()
-            // Nút X quảng cáo thường là hình vuông nhỏ
-            if (width in 50..250 && height in 50..250 &&
-                kotlin.math.abs(width - height) < 50) {
+        val desc = normalize(node.contentDescription?.toString())
+        if (desc.isNotEmpty()) {
+            if (STRONG_CLOSE_TEXTS.contains(desc)) return true
+            if (allowWeakTexts && WEAK_CLOSE_TEXTS.contains(desc)) return true
+            // content-desc kiểu "Close ad", "Skip video"
+            if (STRONG_CLOSE_TEXTS.any { desc.startsWith("$it ") || desc.endsWith(" $it") }) {
                 return true
             }
+        }
+
+        if (idLooksLikeClose(node.viewIdResourceName)) return true
+
+        // Nút X nhỏ vuông không có text — chỉ xét khi đang ở cửa sổ quảng cáo
+        if (allowEmptySquare && text.isEmpty() && desc.isEmpty() &&
+            isEmptySquareCloseButton(node, rootRect)
+        ) {
+            return true
         }
 
         return false
     }
 
     /**
-     * Từ khóa nút NHẬN THƯỞNG — nút này ĐƯỢC bấm để nhận, KHÔNG phải nút tắt.
+     * resource-id có giống nút close/skip không.
+     * Chỉ so trên tên id (sau dấu '/') để tránh khớp nhầm package.
      */
-    private val CLAIM_REWARD_TEXTS = listOf(
-        "nhận", "nhận thêm", "nhận quà", "nhận thưởng", "nhận ngay",
-        "nhận +", "claim", "claim reward", "collect", "receive", "get reward"
-    )
+    private fun idLooksLikeClose(viewIdRaw: String?): Boolean {
+        val viewId = viewIdRaw?.lowercase() ?: return false
+        if (viewId.isEmpty()) return false
+
+        if (CLOSE_BUTTON_RESOURCE_IDS.any { viewId.endsWith(it) }) return true
+
+        val name = viewId.substringAfterLast('/')
+        if (name.isEmpty()) return false
+        return name == "close" || name == "skip" ||
+            name.contains("close") || name.contains("skip")
+    }
+
+    /**
+     * Nút X rỗng: hình vuông nhỏ, nằm ở góc trên (trái/phải) hoặc góc dưới phải.
+     */
+    private fun isEmptySquareCloseButton(node: AccessibilityNodeInfo, rootRect: Rect): Boolean {
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        val w = r.width()
+        val h = r.height()
+        if (w < 45 || h < 45 || w > 220 || h > 220) return false
+        if (abs(w - h) > 45) return false
+
+        // Không có bounds gốc thì chấp nhận (một số cửa sổ không báo bounds)
+        if (rootRect.width() <= 0 || rootRect.height() <= 0) return true
+
+        val cx = (r.centerX() - rootRect.left).toFloat() / rootRect.width()
+        val cy = (r.centerY() - rootRect.top).toFloat() / rootRect.height()
+        val topCorner = cy < 0.28f && (cx < 0.30f || cx > 0.70f)
+        val bottomRight = cy > 0.82f && cx > 0.70f
+        return topCorner || bottomRight
+    }
 
     /**
      * Tìm nút nhận thưởng ("Nhận"...) trong cây node.
-     * Không nhầm với nút tắt/đóng. Trả node khớp; `performClickOnNode`
-     * sẽ thử node rồi node cha clickable.
+     * Không nhầm với nút tắt/đóng.
      */
     fun findClaimButton(rootNode: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
         if (rootNode == null) return null
+
+        // Tìm phía server bằng findAccessibilityNodeInfosByText (nhanh hơn duyệt cây)
+        for (text in CLAIM_REWARD_TEXTS) {
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(text)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val match = nodes.firstOrNull {
+                it.isVisibleToUser && isClaimText(it.text?.toString())
+            }
+            if (match != null) return match
+        }
+
+        // Fallback: nút chỉ có content-desc
         return findClaimButtonRecursive(rootNode, depth = 0)
     }
 
@@ -190,7 +321,9 @@ object AdDetector {
     ): AccessibilityNodeInfo? {
         if (depth > 15) return null
 
-        if (isClaimText(node.text?.toString()) || isClaimText(node.contentDescription?.toString())) {
+        if (node.isVisibleToUser &&
+            (isClaimText(node.text?.toString()) || isClaimText(node.contentDescription?.toString()))
+        ) {
             return node
         }
 
@@ -204,35 +337,46 @@ object AdDetector {
     }
 
     private fun isClaimText(raw: String?): Boolean {
-        val t = raw?.trim()?.lowercase() ?: ""
+        val t = normalize(raw)
         if (t.isEmpty()) return false
-        return CLAIM_REWARD_TEXTS.any { k -> t == k.lowercase() || t.contains(k.lowercase()) }
+        return CLAIM_REWARD_TEXTS.any { k ->
+            val key = k.lowercase()
+            t == key || t.startsWith("$key ") || t.startsWith("$key+") || t.startsWith("$key -")
+        }
     }
 
     /**
-     * Kiểm tra cửa sổ hiện tại có phải popup nhận thưởng không
-     * (tiêu đề phần thưởng + nút Nhận/claim). Nếu là popup này,
-     * KHÔNG auto-click nút đóng, chỉ bấm nút nhận thưởng.
-     *
-     * Chỉ coi là reward popup khi có nút nhận thưởng (Nhận/claim/collect/receive),
-     * để tránh coi rewarded ad (vd MBRewardVideoActivity có chữ "reward" nhưng không có nút Nhận)
-     * là reward popup và không đóng được.
+     * Có tiêu đề/nội dung gợi ý popup nhận thưởng không.
+     */
+    fun hasRewardTitle(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+
+        for (kw in REWARD_TITLE_KEYWORDS) {
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(kw)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (nodes.any { it.isVisibleToUser }) return true
+        }
+
+        // Fallback: tiêu đề chỉ có content-desc
+        return containsRewardTitleKeyword(rootNode, depth = 0)
+    }
+
+    /**
+     * Popup nhận thưởng: có cả tiêu đề thưởng lẫn nút Nhận.
      */
     fun isRewardPopup(rootNode: AccessibilityNodeInfo?): Boolean {
         if (rootNode == null) return false
-        return containsRewardTitleKeyword(rootNode, depth = 0) && findClaimButton(rootNode) != null
+        return hasRewardTitle(rootNode) && findClaimButton(rootNode) != null
     }
-
-    private val REWARD_TITLE_KEYWORDS = listOf(
-        "phần thưởng", "nhận thêm", "nhận quà", "nhận thưởng", "thưởng",
-        "free gift", "gift", "quà"
-    )
 
     private fun containsRewardTitleKeyword(node: AccessibilityNodeInfo, depth: Int): Boolean {
         if (depth > 15) return false
 
-        val text = node.text?.toString()?.trim()?.lowercase() ?: ""
-        val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
+        val text = normalize(node.text?.toString())
+        val desc = normalize(node.contentDescription?.toString())
         if (REWARD_TITLE_KEYWORDS.any { k ->
                 val kw = k.lowercase()
                 (text.isNotEmpty() && text.contains(kw)) ||
@@ -243,47 +387,88 @@ object AdDetector {
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val found = containsRewardTitleKeyword(child, depth + 1)
-            // Giải phóng node con sau khi kiểm tra để tránh memory leak
-            try { child.recycle() } catch (_: Exception) {}
-            if (found) return true
+            if (containsRewardTitleKeyword(child, depth + 1)) return true
         }
 
         return false
     }
 
     /**
-     * Kiểm tra xem cửa sổ hiện tại có phải đang hiển thị quảng cáo không.
-     * Dựa trên các class name phổ biến của SDK quảng cáo.
+     * Cửa sổ hiện tại có phải activity quảng cáo không (dựa trên class name).
      */
     fun isAdWindow(packageName: String, className: String?): Boolean {
-        val adClasses = setOf(
-            "com.google.android.gms.ads.AdActivity",
-            "com.unity3d.player.UnityPlayerActivity",
-            "com.ironsource.mediationsdk.activities.InterstitialActivity",
-            "com.vungle.warren.ui.VungleActivity",
-            "com.applovin.adview.AppLovinFullscreenActivity",
-            "com.facebook.ads.AudienceNetworkActivity",
-            // SmartDigiMkt ad SDK (vd Fruit Blast trên máy kia hiện quảng cáo này)
-            "com.smartdigimkt.sdk.basead.ui.ATPortraitActivity",
-            "com.smartdigimkt.sdk",
-            "com.smartdigimkt",
-            "ATPortraitActivity",
-            // ByteDance/Pangle rewarded video (đã thấy trong log máy kia)
-            "com.bytedance.sdk.openadsdk.activity.TTRewardExpressVideoActivity",
-            "com.bytedance.sdk.openadsdk",
-            "TTRewardExpressVideoActivity",
-            // MBridge/Mintegral (Orb Quest có SDK này)
-            "com.mbridge.msdk.reward.player.MBRewardVideoActivity",
-            "com.mbridge.msdk",
-            "mbridge",
-            // Vungle (đã có class VungleActivity, bổ sung package)
-            "com.vungle.warren",
-            "vungle",
-            // AppLovin MAX mediation (Orb Quest/AppLovin)
-            "com.applovin"
-        )
-        return adClasses.any { className?.contains(it) == true } ||
-               className?.lowercase()?.contains("ad") == true
+        val p = packageName.lowercase()
+        if (AD_SDK_HINTS.any { p.contains(it) }) return true
+
+        val c = className?.lowercase() ?: return false
+        return AD_CLASS_HINTS.any { c.contains(it) }
+    }
+
+    /**
+     * Quét nội dung cây node hiện tại để tìm dấu hiệu quảng cáo thật sự
+     * (resource-id của SDK, class của SDK, hoặc text đếm ngược).
+     *
+     * Cách này chính xác hơn việc chỉ dựa vào class activity, vì
+     * TYPE_WINDOW_CONTENT_CHANGED thường trả về class của View
+     * (vd android.widget.FrameLayout) chứ không phải Activity.
+     */
+    fun rootLooksLikeAd(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+
+        val rootRect = Rect()
+        rootNode.getBoundsInScreen(rootRect)
+        val rootW = rootRect.width()
+        val rootH = rootRect.height()
+        val rootArea = rootW.toLong() * rootH
+
+        var budget = 300
+
+        fun visit(node: AccessibilityNodeInfo?, depth: Int): Boolean {
+            if (node == null || depth > 20 || budget <= 0) return false
+            budget--
+
+            val id = node.viewIdResourceName?.lowercase() ?: ""
+            val cls = node.className?.toString()?.lowercase() ?: ""
+            val isAdNode =
+                (id.isNotEmpty() && AD_SDK_HINTS.any { id.contains(it) }) ||
+                (cls.isNotEmpty() && AD_SDK_HINTS.any { cls.contains(it) })
+
+            if (isAdNode) {
+                // Chỉ coi là quảng cáo toàn màn hình khi node quảng cáo đủ lớn.
+                // Banner quảng cáo nhỏ ở đáy màn hình không được chặn việc bấm banh.
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                val w = r.width()
+                val h = r.height()
+                val bigEnough = if (rootArea > 0) {
+                    w.toLong() * h >= rootArea * 0.30L ||
+                    (w >= rootW * 0.5f && h >= rootH * 0.30f)
+                } else {
+                    true
+                }
+                if (bigEnough) return true
+            }
+
+            val text = node.text?.toString()
+            if (!text.isNullOrEmpty() && text.length <= 40 &&
+                COUNTDOWN_REGEX.containsMatchIn(text)
+            ) {
+                return true
+            }
+
+            val desc = node.contentDescription?.toString()
+            if (!desc.isNullOrEmpty() && desc.length <= 40 &&
+                COUNTDOWN_REGEX.containsMatchIn(desc)
+            ) {
+                return true
+            }
+
+            for (i in 0 until node.childCount) {
+                if (visit(node.getChild(i), depth + 1)) return true
+            }
+            return false
+        }
+
+        return visit(rootNode, 0)
     }
 }

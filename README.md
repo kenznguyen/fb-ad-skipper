@@ -1,15 +1,26 @@
-# FruitBlast Ad Skipper
+# Orb Quest Ad Skipper
 
-Ứng dụng Android cá nhân tự động bỏ qua quảng cáo trong game **Fruit Blast** sử dụng Accessibility Service.
+Ứng dụng Android cá nhân tự động chơi Orb Quest: bấm banh màu, nhận thưởng và bỏ qua quảng cáo bằng Accessibility Service.
 
 ## Tính năng
 
-- 🔍 Tự động phát hiện quảng cáo pop-up khi đang chơi Fruit Blast
-- ⚡ Tự động nhấn nút Skip/Close/X trong vòng 100ms
-- 🎯 Tự động bấm vào các quả banh ngẫu nhiên cho đến khi popup nhận thưởng hiện lên, sau đó tự bấm Nhận
+- 🎯 Chụp màn hình và **phát hiện đúng các quả banh màu** trong khay banh (không bấm toạ độ ngẫu nhiên)
+- 🔁 Vòng lặp tự động: bấm banh → popup nhận thưởng → bấm **Nhận** → đóng quảng cáo → chờ về màn hình chính → lặp lại
+- ⚡ Tự động nhấn nút Skip/Close/X của nhiều SDK quảng cáo (ByteDance/Pangle, MBridge, AdMob, Unity, IronSource, Vungle, AppLovin...)
+- 🚫 Tự bấm **Từ chối** khi game bật hộp thoại hệ thống "Cho phép ... mở TikTok/CH Play?"
+- ↩️ Tự quay lại game nếu bị đưa sang Play Store/trình duyệt
+- ⏱️ **Watchdog**: nếu quá 2 phút không có tiến triển (không đóng được quảng cáo / không hoàn thành nhiệm vụ) thì tự khởi động lại Orb Quest
 - 📊 Thống kê số quảng cáo đã bỏ qua
 - 📝 Log real-time trong app
-- 🔋 Chỉ hoạt động khi Fruit Blast đang chạy
+- 🔋 Chỉ hoạt động khi Orb Quest đang chạy
+
+## Cách hoạt động
+
+1. Service theo dõi cửa sổ đang hiển thị. Khi Orb Quest ở foreground, một nhịp xử lý định kỳ (~0,7 giây) sẽ chạy.
+2. Mỗi nhịp kiểm tra theo thứ tự: nút **Nhận** → nút **đóng quảng cáo** → đang trong quảng cáo (chờ) → popup che game → nút **Chơi/Tiếp tục** → bấm banh.
+3. Bấm banh dựa trên ảnh chụp màn hình: lọc pixel theo tông màu (vàng kim/xanh ngọc), co ảnh để lấy lõi từng quả banh, chọn ngẫu nhiên một quả.
+4. Sau khi nhận thưởng/đóng quảng cáo, tạm dừng bấm banh ~5 giây để chờ game quay lại màn hình chính.
+5. Nếu quá 2 phút không có tiến triển thật sự, watchdog khởi động lại game.
 
 ## Build
 
@@ -18,7 +29,7 @@
 1. Push code lên GitHub (repo private)
 2. Vào tab **Actions** → chọn workflow **Build APK**
 3. Nhấn **Run workflow**
-4. Sau khi build xong, tải APK từ **Artifacts**
+4. Sau khi build xong, tải APK từ **Artifacts** (`FruitBlastAdSkipper-debug`)
 
 ### Cách 2: Android Studio
 
@@ -29,11 +40,13 @@
 
 1. Cài APK lên điện thoại
 2. Vào **Settings → Accessibility → Downloaded Apps**
-3. Bật **Fruit Blast Ad Skipper**
+3. Bật **FB Ad Skipper**
 4. Xác nhận cấp quyền
+5. Mở **Orb Quest** — service sẽ tự động chạy
 
-## Lưu ý
+## Ghi chú kỹ thuật
 
-- Chỉ dùng cá nhân
-- Không cần root
-- Nếu game dùng SDK quảng cáo khác, có thể cần thêm resource-id vào `AdDetector.kt`
+- Vùng khay banh đã hiệu chuẩn theo màn hình Orb Quest: x `0.26–0.75`, y `0.60–0.82` (theo tỉ lệ màn hình).
+- Nhận diện banh không phụ thuộc độ sáng, nên vẫn hoạt động khi màn hình bị lớp phủ làm tối.
+- Chỉ dùng cá nhân, không cần root.
+- Nếu game đổi SDK quảng cáo, có thể cần thêm resource-id vào `AdDetector.kt`.

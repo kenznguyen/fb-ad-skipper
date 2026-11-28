@@ -4,8 +4,15 @@
     <!-- Cho phép kill process nền để khởi động lại game khi bị kẹt -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
 
-    <!-- Quyền truy vấn package Fruit Blast -->
+    <!--
+        Quyền truy vấn package: cần thiết để getLaunchIntentForPackage()
+        hoạt động trên Android 11+ (dùng khi watchdog khởi động lại game).
+    -->
     <queries>
+        <!-- Orb Quest -->
+        <package android:name="com.omndev.mqgame.globeblast" />
+        <!-- Fruit Blast (giữ lại để sau này mở rộng phạm vi) -->
+        <package android:name="com.funnyvideo.cgame.fruitblast" />
         <package android:name="com.bigfish.fruitblast" />
         <package android:name="com.playflock.fruitblastpop" />
         <package android:name="com.bigfishgames.fruitblastpopgoogleF2P" />

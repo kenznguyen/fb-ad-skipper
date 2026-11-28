@@ -1,15 +1,15 @@
 <resources>
     <string name="app_name">FB Ad Skipper</string>
-    <string name="accessibility_service_label">Fruit Blast Ad Skipper</string>
-    <string name="accessibility_service_description">Tự động phát hiện và bỏ qua quảng cáo trong Fruit Blast để có trải nghiệm chơi game mượt mà hơn.</string>
+    <string name="accessibility_service_label">Orb Quest Ad Skipper</string>
+    <string name="accessibility_service_description">Tự động bấm banh màu, nhận thưởng và bỏ qua quảng cáo trong Orb Quest để chơi game liên tục.</string>
     <string name="service_active">✅ Service đang chạy</string>
     <string name="service_inactive">⚠️ Service chưa bật</string>
     <string name="btn_enable_service">Bật Accessibility Service</string>
     <string name="btn_refresh">Làm mới trạng thái</string>
     <string name="guide_title">Hướng dẫn</string>
-    <string name="guide_steps">1. Nhấn \"Bật Accessibility Service\"\n2. Tìm \"FB Ad Skipper\" trong danh sách\n3. Bật service và xác nhận\n4. Quay lại app — service sẽ tự động chạy khi bạn mở Fruit Blast</string>
+    <string name="guide_steps">1. Nhấn \"Bật Accessibility Service\"\n2. Tìm \"FB Ad Skipper\" trong danh sách\n3. Bật service và xác nhận\n4. Quay lại app — service sẽ tự động chạy khi bạn mở Orb Quest</string>
     <string name="ads_skipped_count">Số quảng cáo đã bỏ qua: %d</string>
     <string name="last_skip_time">Lần cuối: %s</string>
     <string name="never">Chưa có</string>
-    <string name="package_not_found">Chú ý: Không tìm thấy Fruit Blast trên thiết bị. Hãy kiểm tra lại tên package trong cài đặt.</string>
+    <string name="package_not_found">Chú ý: Không tìm thấy Orb Quest trên thiết bị. Hãy kiểm tra lại tên package trong cài đặt.</string>
 </resources>
