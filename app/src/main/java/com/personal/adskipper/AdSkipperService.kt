@@ -45,6 +45,7 @@ class AdSkipperService : AccessibilityService() {
         const val KEY_SKIP_COUNT = "skip_count"
         const val KEY_LAST_SKIP = "last_skip_time"
         const val KEY_LOG = "recent_log"
+        const val KEY_SERVICE_ENABLED = "service_enabled"
 
         // Tạm thời chỉ tập trung Orb Quest; Fruit Blast loại khỏi phạm vi.
         val FRUIT_BLAST_PACKAGES = setOf(
@@ -254,8 +255,12 @@ class AdSkipperService : AccessibilityService() {
         null
     }
 
+    private fun isServiceEnabled(): Boolean =
+        prefs.getBoolean(KEY_SERVICE_ENABLED, true)
+
     private fun tick() {
         if (!isRunning) return
+        if (!isServiceEnabled()) return
         val now = System.currentTimeMillis()
 
         // Tự giải phóng cờ chụp ảnh nếu callback không bao giờ trả về
@@ -301,6 +306,7 @@ class AdSkipperService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
+        if (!isServiceEnabled()) return
         val pkg = event.packageName?.toString() ?: return
         val now = System.currentTimeMillis()
 

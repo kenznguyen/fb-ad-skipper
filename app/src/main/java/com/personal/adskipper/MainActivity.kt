@@ -7,7 +7,8 @@ import android.content.IntentFilter
 import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
-import android.view.View
+import android.widget.CompoundButton
+import androidx.appcompat.widget.SwitchCompat
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.personal.adskipper.databinding.ActivityMainBinding
@@ -51,6 +52,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         setupClickListeners()
+        setupToggle()
         loadSavedStats()
     }
 
@@ -69,6 +71,29 @@ class MainActivity : AppCompatActivity() {
         try {
             unregisterReceiver(statsReceiver)
         } catch (_: Exception) {}
+    }
+
+    private fun setupToggle() {
+        val prefs = getSharedPreferences(AdSkipperService.PREFS_NAME, MODE_PRIVATE)
+        val switchEnabled = binding.switchEnabled
+        switchEnabled.isChecked = prefs.getBoolean(AdSkipperService.KEY_SERVICE_ENABLED, true)
+
+        switchEnabled.setOnCheckedChangeListener { _, isChecked ->
+            prefs.edit().putBoolean(AdSkipperService.KEY_SERVICE_ENABLED, isChecked).apply()
+            val msg = if (isChecked) "Đã bật tự động" else "Đã tắt tự động (service vẫn chạy nền)"
+            Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        }
+
+        // Disable toggle if accessibility service is not enabled
+        updateToggleState()
+    }
+
+    private fun updateToggleState() {
+        val enabled = isAccessibilityServiceEnabled()
+        binding.switchEnabled.isEnabled = enabled
+        if (!enabled) {
+            binding.switchEnabled.isChecked = false
+        }
     }
 
     private fun setupClickListeners() {
@@ -114,12 +139,14 @@ class MainActivity : AppCompatActivity() {
             binding.btnEnableService.text = "✅ Service đã bật"
             binding.btnEnableService.isEnabled = false
             binding.btnRefresh.visibility = View.VISIBLE
+            updateToggleState()
         } else {
             binding.tvServiceStatus.text = "⚠️ Service chưa bật"
             binding.tvServiceStatus.setTextColor(getColor(R.color.red_inactive))
             binding.btnEnableService.text = "Bật Accessibility Service"
             binding.btnEnableService.isEnabled = true
         }
+        updateToggleState()
     }
 
     /**
