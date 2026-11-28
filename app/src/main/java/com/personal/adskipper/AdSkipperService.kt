@@ -477,24 +477,17 @@ class AdSkipperService : AccessibilityService() {
 
         if (FRUIT_BLAST_PACKAGES.contains(pkg)) {
             if (pkg != lastForegroundPackage) {
-                onGameBoard = false
-                // Giữ nguyên delay sau khi đóng QC; chỉ đặt lại khi đổi game.
-                resumeBallTapTime = if (!lastForegroundPackage.isNullOrEmpty() &&
-                    FRUIT_BLAST_PACKAGES.contains(lastForegroundPackage) &&
-                    lastForegroundPackage != pkg
-                ) {
-                    now + nextResumeDelay()
-                } else {
-                    maxOf(resumeBallTapTime, now + 1000L)
-                }
-                // Tránh dùng class của game khác khi vừa chuyển app.
-                lastWindowClassName = null
-                // Chỉ reset mốc tiến triển khi người dùng thực sự quay lại game
-                // sau một khoảng vắng mặt. Nếu chỉ là auto-back vài giây (bị bật
-                // sang Ch Play/web) thì KHÔNG reset, để watchdog vẫn phát hiện
-                // được vòng lặp bị kẹt.
-                if (now - lastGameForegroundTime > RETURN_GRACE_MS) {
+                val gap = now - lastGameForegroundTime
+                // Quảng cáo có thể đẩy qua lại giữa 2 game liên tục. Chỉ coi là
+                // đổi game THẬT sau một khoảng vắng mặt; nếu không, delay 5s bị
+                // đặt lại mãi khiến service không bao giờ bấm banh.
+                if (gap > RETURN_GRACE_MS) {
+                    onGameBoard = false
+                    resumeBallTapTime = now + nextResumeDelay()
+                    lastWindowClassName = null
                     markProgress()
+                } else {
+                    resumeBallTapTime = maxOf(resumeBallTapTime, now + 1000L)
                 }
             }
             lastGameForegroundTime = now
@@ -1307,11 +1300,11 @@ class AdSkipperService : AccessibilityService() {
      * Tính hue (0..1) từ RGB.
      */
     /**
-     * Chỉ các tông banh thật (đỏ/cam/vàng/tím/hồng) được phép.
-     * Nền xanh dương/xanh ngọc/lục của Crystal Blast & Orb Quest có saturation
+     * Chỉ các tông banh thật (đỏ/cam/vàng/xanh lá/tím/hồng) được phép.
+     * Nền xanh dương/xanh ngọc của Crystal Blast & Orb Quest có saturation
      * cao nên dễ chiếm đa số nếu không lọc — dẫn tới bấm vào chỗ trống.
      */
-    private fun isBallHueBucket(bucket: Int): Boolean = bucket <= 2 || bucket >= 9
+    private fun isBallHueBucket(bucket: Int): Boolean = bucket <= 4 || bucket >= 9
 
     private fun computeHue(r: Int, g: Int, b: Int): Float {
         val mx = maxOf(r, g, b)
