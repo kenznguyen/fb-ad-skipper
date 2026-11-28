@@ -497,6 +497,47 @@ object AdDetector {
         return false
     }
 
+    /**
+     * Tìm nút đóng quảng cáo dựa trên VỊ TRÍ (góc trên phải/trái),
+     * dùng khi không có text/id (quảng cáo WebView, popup feedback...).
+     * Cơ chế Klick'r: nút X luôn ở góc trên.
+     */
+    fun findPositionBasedCloseButton(
+        rootNode: AccessibilityNodeInfo?
+    ): AccessibilityNodeInfo? {
+        if (rootNode == null) return null
+        val rr = Rect()
+        rootNode.getBoundsInScreen(rr)
+        if (rr.width() <= 0 || rr.height() <= 0) return null
+
+        val result = arrayOf<AccessibilityNodeInfo?>(null)
+        var budget = 400
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 20 || budget <= 0) return
+            budget--
+            if (node.isClickable && node.isVisibleToUser) {
+                val r = Rect()
+                node.getBoundsInScreen(r)
+                val w = r.width()
+                val h = r.height()
+                if (w in 25..180 && h in 25..180 && kotlin.math.abs(w - h) <= 60) {
+                    val cx = (r.centerX() - rr.left).toFloat() / rr.width()
+                    val cy = (r.centerY() - rr.top).toFloat() / rr.height()
+                    val topRight = cy < 0.18f && cx > 0.72f
+                    val topLeft = cy < 0.18f && cx < 0.28f
+                    if ((topRight || topLeft) && result[0] == null) {
+                        result[0] = node
+                    }
+                }
+            }
+            for (i in 0 until node.childCount) {
+                visit(node.getChild(i), depth + 1)
+            }
+        }
+        visit(rootNode, 0)
+        return result[0]
+    }
+
     fun isAdWindow(packageName: String, className: String?): Boolean {
         val p = packageName.lowercase()
         if (AD_SDK_HINTS.any { p.contains(it) }) return true

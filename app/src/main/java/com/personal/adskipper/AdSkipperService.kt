@@ -520,11 +520,30 @@ class AdSkipperService : AccessibilityService() {
         }
 
         // 2) Nút đóng quảng cáo
-        val closeButton = AdDetector.findCloseButton(
+        var closeButton = AdDetector.findCloseButton(
             root,
             allowEmptySquare = adWindow,
             allowWeakTexts = adWindow
         )
+        // Fallback theo vị trí (Klick'r): nút X luôn ở góc trên
+        if (closeButton == null && adWindow) {
+            closeButton = AdDetector.findPositionBasedCloseButton(root)
+        }
+        // Fallback cuối cho popup feedback "Bạn thích quảng cáo này chứ?":
+        // nếu không tìm được nút X, tap trực tiếp góc trên phải.
+        if (closeButton == null && adWindow && AdDetector.hasFeedbackPopup(root)) {
+            val dm = resources.displayMetrics
+            if (dm.widthPixels > 0 && dm.heightPixels > 0) {
+                val x = (dm.widthPixels * 0.92f).toInt()
+                val y = (dm.heightPixels * 0.07f).toInt()
+                dispatchTap(x, y)
+                lastClickTime = now
+                resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
+                onGameBoard = false
+                onAdSkipped(pkg, windowClass)
+                return
+            }
+        }
         if (closeButton != null) {
             if (now - lastClickTime >= MIN_CLICK_INTERVAL) {
                 val r = Rect()
