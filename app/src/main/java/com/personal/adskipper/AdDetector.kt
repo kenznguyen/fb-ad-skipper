@@ -44,10 +44,13 @@ object AdDetector {
     /**
      * Text chỉ coi là nút đóng khi đang ở cửa sổ quảng cáo
      * (tránh bấm nhầm "Tiếp tục" trên màn hình game).
+     * Bao gồm cả các biến thể popup "giữ chừng xem quảng cáo".
      */
     private val WEAK_CLOSE_TEXTS = setOf(
         "continue", "resume", "done", "no thanks", "not now", "got it", "later",
-        "tiếp tục", "xong", "để sau", "không phải bây giờ"
+        "tiếp tục", "xem tiếp", "tiếp tục xem", "xem tiếp quảng cáo",
+        "xong", "để sau", "không phải bây giờ",
+        "yes", "có", "đồng ý", "ok"
     )
 
     /**
@@ -157,6 +160,27 @@ object AdDetector {
     ): AccessibilityNodeInfo? {
         if (rootNode == null) return null
 
+        // Ưu tiên nút "Tiếp tục" của popup "giữ chừng xem quảng cáo"
+        // khi đang ở cửa sổ quảng cáo (để đóng popup trước).
+        if (allowWeakTexts) {
+            for (weak in WEAK_CLOSE_TEXTS) {
+                val nodes = try {
+                    rootNode.findAccessibilityNodeInfosByText(weak)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                val match = nodes.firstOrNull { node ->
+                    if (!node.isVisibleToUser) return@firstOrNull false
+                    val t = normalize(node.text?.toString())
+                    val d = normalize(node.contentDescription?.toString())
+                    // So khớp chính xác hoặc bắt đầu bằng weak (để bắt "Tiếp tục xem...")
+                    (t.isNotEmpty() && (t == weak || t.startsWith("$weak ") || t.startsWith("$weak,"))) ||
+                    (d.isNotEmpty() && (d == weak || d.startsWith("$weak ") || d.startsWith("$weak,")))
+                }
+                if (match != null) return match
+            }
+        }
+
         // 1) Tìm theo resource ID đầy đủ (nhanh và chính xác nhất)
         for (resourceId in CLOSE_BUTTON_RESOURCE_IDS) {
             if (!resourceId.contains('/')) continue // ID rút gọn xử lý ở bước đệ quy
@@ -182,7 +206,7 @@ object AdDetector {
             if (match != null) return match
         }
 
-        // 3) Duyệt đệ quy (resource-id rút gọn, content-desc, nút X rỗng)
+        // 3) Duyệt đệ quy (resource-id rút gọn, content-desc, nút X rỗng, weak text, countdown)
         val rootRect = Rect()
         rootNode.getBoundsInScreen(rootRect)
         val budget = intArrayOf(400)
@@ -239,14 +263,22 @@ object AdDetector {
         if (text.isNotEmpty()) {
             if (STRONG_CLOSE_TEXTS.contains(text)) return true
             if (CLOSE_COUNTDOWN_REGEX.matches(text)) return true
-            if (allowWeakTexts && WEAK_CLOSE_TEXTS.contains(text)) return true
+            if (allowWeakTexts && WEAK_CLOSE_TEXTS.any { t ->
+                    text == t || text.startsWith("$t ") || text.startsWith("$t,") || text.startsWith("$t.")
+                }) {
+                return true
+            }
         }
 
         val desc = normalize(node.contentDescription?.toString())
         if (desc.isNotEmpty()) {
             if (STRONG_CLOSE_TEXTS.contains(desc)) return true
             if (CLOSE_COUNTDOWN_REGEX.matches(desc)) return true
-            if (allowWeakTexts && WEAK_CLOSE_TEXTS.contains(desc)) return true
+            if (allowWeakTexts && WEAK_CLOSE_TEXTS.any { t ->
+                    desc == t || desc.startsWith("$t ") || desc.startsWith("$t,") || desc.startsWith("$t.")
+                }) {
+                return true
+            }
             // content-desc kiểu "Close ad", "Skip video"
             if (STRONG_CLOSE_TEXTS.any { desc.startsWith("$it ") || desc.endsWith(" $it") }) {
                 return true
