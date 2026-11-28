@@ -720,7 +720,7 @@ class AdSkipperService : AccessibilityService() {
                         if (mask[yRow + xx]) n++
                     }
                 }
-                if (tot > 0 && n.toFloat() / tot >= 0.80f) {
+                if (tot > 0 && n.toFloat() / tot >= 0.85f) {
                     candidates.add(row + x)
                 }
             }
