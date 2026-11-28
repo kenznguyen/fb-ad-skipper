@@ -133,8 +133,10 @@ object AdDetector {
         if (CLOSE_BUTTON_RESOURCE_IDS.any { viewId.endsWith(it) || viewId == it }) return true
 
         // Kiểm tra nút nhỏ hình vuông (thường là nút X đóng quảng cáo)
-        // Các nút X của quảng cáo thường có kích thước 30dp-60dp
-        if (text == "x" || text == "×" || text.isEmpty()) {
+        // Các nút X của quảng cáo thường có kích thước 30dp-60dp.
+        // CHỈ tính khi node có glyph X rõ ràng; KHÔNG tính node rỗng chữ để tránh
+        // bấm nhầm icon ô vuông trong popup khác (vd popup nhận thưởng có icon reward).
+        if (text == "x" || text == "×" || text == "✕" || text == "✗" || text == "✖") {
             val bounds = android.graphics.Rect()
             node.getBoundsInScreen(bounds)
             val width = bounds.width()
@@ -144,6 +146,49 @@ object AdDetector {
                 kotlin.math.abs(width - height) < 50) {
                 return true
             }
+        }
+
+        return false
+    }
+
+    /**
+     * Từ khóa nhận biết popup "nhận thưởng" — KHÔNG phải quảng cáo,
+     * không nên tự động đóng để người dùng tự bấm nhận.
+     */
+    private val REWARD_POPUP_KEYWORDS = listOf(
+        "phần thưởng", "nhận thêm", "nhận quà", "nhận thưởng", "thưởng",
+        "reward", "rewards", "claim", "claim reward", "free gift", "gift", "quà"
+    )
+
+    /**
+     * Kiểm tra cửa sổ hiện tại có phải popup nhận thưởng không
+     * (có nút/label nhận thưởng hoặc tiêu đề phần thưởng).
+     * Nếu là popup nhận thưởng, KHÔNG auto-click nút đóng.
+     */
+    fun isRewardPopup(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+        return containsRewardKeyword(rootNode, depth = 0)
+    }
+
+    private fun containsRewardKeyword(node: AccessibilityNodeInfo, depth: Int): Boolean {
+        if (depth > 15) return false
+
+        val text = node.text?.toString()?.trim()?.lowercase() ?: ""
+        val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
+        if (REWARD_POPUP_KEYWORDS.any { k ->
+                val kw = k.lowercase()
+                (text.isNotEmpty() && text.contains(kw)) ||
+                (desc.isNotEmpty() && desc.contains(kw))
+            }) {
+            return true
+        }
+
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val found = containsRewardKeyword(child, depth + 1)
+            // Giải phóng node con sau khi kiểm tra để tránh memory leak
+            try { child.recycle() } catch (_: Exception) {}
+            if (found) return true
         }
 
         return false

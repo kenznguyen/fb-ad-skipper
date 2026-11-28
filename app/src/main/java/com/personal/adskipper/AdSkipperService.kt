@@ -112,6 +112,12 @@ class AdSkipperService : AccessibilityService() {
             return
         } ?: return
 
+        // Không tự động đóng popup nhận thưởng — người dùng tự bấm "Nhận"
+        if (AdDetector.isRewardPopup(rootNode)) {
+            rootNode.recycle()
+            return
+        }
+
         // Tìm nút đóng quảng cáo
         val closeButton = AdDetector.findCloseButton(rootNode)
 
