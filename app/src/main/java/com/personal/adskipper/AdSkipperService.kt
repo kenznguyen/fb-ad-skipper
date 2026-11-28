@@ -494,9 +494,11 @@ class AdSkipperService : AccessibilityService() {
             lastGameForegroundTime = now
             lastTrackedApp = pkg
             lastTrackedAppTime = now
+            // CHỈ cập nhật khi là game được theo dõi. Nếu cập nhật cho cả app
+            // khác (OpenCode, Home, QC...) thì mỗi event lại đổi giá trị này,
+            // khiến resumeBallTapTime bị đẩy +1s mãi và không bấm banh được.
+            lastForegroundPackage = pkg
         }
-
-        lastForegroundPackage = pkg
     }
 
     private fun isExternalPackage(pkg: String): Boolean =
