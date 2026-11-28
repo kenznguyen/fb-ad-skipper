@@ -2,10 +2,12 @@ package com.personal.adskipper
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.content.SharedPreferences
 import android.os.Handler
 import android.os.Looper
+import android.graphics.Path
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -78,6 +80,11 @@ class AdSkipperService : AccessibilityService() {
     // Chống click liên tục: đợi ít nhất 1 giây giữa các lần skip
     private var lastClickTime = 0L
     private val MIN_CLICK_INTERVAL = 1000L
+
+    // Cơ chế bấm vào các quả banh ngẫu nhiên cho đến khi popup nhận thưởng hiện lên
+    private var lastBallTapTime = 0L
+    private val MIN_BALL_TAP_INTERVAL = 2000L
+    private var ballTapCount = 0
 
     // Đếm số lần đã bỏ qua quảng cáo trong session này
     private var sessionSkipCount = 0
@@ -201,10 +208,55 @@ class AdSkipperService : AccessibilityService() {
                 lastClickTime = now
                 onAdSkipped(packageName, event.className?.toString())
             }
+            rootNode.recycle()
+            return
         }
+
+        // Màn hình game (không quảng cáo, không popup nhận thưởng):
+        // bấm vào các quả banh ngẫu nhiên cho đến khi popup nhận thưởng hiện lên.
+        tryTapRandomBall(now)
 
         // Giải phóng node để tránh memory leak
         rootNode.recycle()
+    }
+
+    /**
+     * Bấm vào một quả banh ngẫu nhiên trên màn hình game.
+     * Chỉ thực hiện khi đã qua thời gian cooldown giữa các lần bấm.
+     * Dừng tự động khi popup nhận thưởng xuất hiện (xử lý ở nhánh reward popup).
+     */
+    private fun tryTapRandomBall(now: Long) {
+        if (now - lastBallTapTime < MIN_BALL_TAP_INTERVAL) return
+        val metrics = resources.displayMetrics
+        val w = metrics.widthPixels
+        val h = metrics.heightPixels
+        if (w <= 0 || h <= 0) return
+
+        // Vùng chơi: tránh viền trên (điểm/thanh trạng thái) và viền dưới (nút điều khiển)
+        val xMin = (w * 0.15).toInt()
+        val xMax = (w * 0.85).toInt()
+        val yMin = (h * 0.25).toInt()
+        val yMax = (h * 0.75).toInt()
+        if (xMax <= xMin || yMax <= yMin) return
+
+        val x = xMin + (Math.random() * (xMax - xMin)).toInt()
+        val y = yMin + (Math.random() * (yMax - yMin)).toInt()
+
+        lastBallTapTime = now
+        ballTapCount++
+
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val stroke = GestureDescription.StrokeDescription(path, 0, 50)
+        val gesture = GestureDescription.Builder().addStroke(stroke).build()
+
+        dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) {
+                Log.d(TAG, "Đã bấm quả banh ngẫu nhiên #$ballTapCount tại ($x,$y)")
+            }
+            override fun onCancelled(gestureDescription: GestureDescription?) {
+                Log.w(TAG, "Bấm quả banh bị huỷ")
+            }
+        }, null)
     }
 
     /**

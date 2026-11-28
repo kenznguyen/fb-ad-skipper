@@ -6,6 +6,7 @@
 
 - 🔍 Tự động phát hiện quảng cáo pop-up khi đang chơi Fruit Blast
 - ⚡ Tự động nhấn nút Skip/Close/X trong vòng 100ms
+- 🎯 Tự động bấm vào các quả banh ngẫu nhiên cho đến khi popup nhận thưởng hiện lên, sau đó tự bấm Nhận
 - 📊 Thống kê số quảng cáo đã bỏ qua
 - 📝 Log real-time trong app
 - 🔋 Chỉ hoạt động khi Fruit Blast đang chạy
