@@ -675,47 +675,76 @@ class AdSkipperService : AccessibilityService() {
         markProgress()
     }
 
+    private fun launchViaStartActivity(target: String): Boolean = try {
+        val launch = packageManager.getLaunchIntentForPackage(target)
+        if (launch == null) {
+            log("❌ Không tìm thấy $target để mở lại")
+            false
+        } else {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            startActivity(launch)
+            log("🔄 Đã gọi startActivity mở lại $target")
+            true
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "startActivity lỗi: ${e.message}")
+        false
+    }
+
+    /** Fallback khi service bị hệ thống chặn background activity start. */
+    private fun launchViaShell(target: String): Boolean = try {
+        val component = packageManager.getLaunchIntentForPackage(target)
+            ?.component?.flattenToString()
+        if (component.isNullOrEmpty()) {
+            log("❌ Không tìm thấy component để mở lại $target")
+            false
+        } else {
+            val proc = Runtime.getRuntime().exec(
+                arrayOf("am", "start", "-n", component, "--activity-clear-task")
+            )
+            proc.waitFor()
+            log("🔄 Đã gọi am start mở lại $target")
+            true
+        }
+    } catch (e: Exception) {
+        Log.w(TAG, "am start lỗi: ${e.message}")
+        false
+    }
+
     /**
-     * Mở lại game; nếu sau 1.2–1.8s vẫn chưa lên foreground thì quay Home và
-     * thử lại lần 2 (không dùng CLEAR_TASK ở lần 2).
+     * Thoát đa nhiệm/Home rồi mở lại game. Nếu lần 1 không lên foreground thì
+     * fallback sang `am start` (bypass background-start restriction của ROM).
      */
     private fun launchGameWithRetry(target: String, attempt: Int = 0) {
-        val launched = try {
-            val launch = packageManager.getLaunchIntentForPackage(target)
-            if (launch != null) {
-                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (attempt == 0) launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                startActivity(launch)
-                log("🔄 Đã gọi mở lại $target (lần ${attempt + 1})")
-                true
-            } else {
-                log("❌ Không tìm thấy $target để mở lại")
-                false
+        // Quan trọng: đang ở recents/home thì startActivity có thể bị đẩy ra sau.
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        handler.postDelayed({
+            if (!isRunning) {
+                finishRestart()
+                return@postDelayed
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "Khởi động lại game lỗi: ${e.message}")
-            false
-        }
-
-        if (launched && attempt < 1) {
+            val launched = if (attempt == 0) launchViaStartActivity(target) else launchViaShell(target)
+            if (!launched) {
+                finishRestart()
+                return@postDelayed
+            }
             handler.postDelayed({
                 if (!isRunning) {
                     finishRestart()
                     return@postDelayed
                 }
-                if (currentRootPackage() != target) {
-                    log("⚠️ $target chưa lên foreground — thử mở lại lần 2")
-                    performGlobalAction(GLOBAL_ACTION_HOME)
-                    handler.postDelayed({
-                        if (isRunning) launchGameWithRetry(target, 1) else finishRestart()
-                    }, randBetween(600, 1000))
-                    return@postDelayed
+                if (currentRootPackage() == target) {
+                    log("✅ $target đã lên foreground")
+                    finishRestart()
+                } else if (attempt < 1) {
+                    log("⚠️ $target chưa lên foreground — fallback am start")
+                    launchGameWithRetry(target, 1)
+                } else {
+                    log("❌ Vẫn không đưa được $target lên foreground")
+                    finishRestart()
                 }
-                finishRestart()
             }, randBetween(1200, 1800))
-            return
-        }
-        finishRestart()
+        }, randBetween(350, 650))
     }
 
     /** Vuốt card đang focus trong màn hình đa nhiệm lên trên để tắt nó. */
