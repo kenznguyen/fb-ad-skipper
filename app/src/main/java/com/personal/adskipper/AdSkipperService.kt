@@ -141,6 +141,12 @@ class AdSkipperService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
 
+        // Debug: theo dõi event của chính app / Chrome để chẩn đoán auto-back
+        val dbgPkg = event.packageName?.toString()
+        if (dbgPkg == "com.personal.adskipper" || dbgPkg == "com.android.chrome") {
+            Log.i(TAG, "onAccessibilityEvent type=${event.eventType} pkg=$dbgPkg")
+        }
+
         val packageName = event.packageName?.toString() ?: return
 
         // Cơ chế quay lại app khi bấm nhầm sang Ch Play / web
