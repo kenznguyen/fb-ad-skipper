@@ -550,7 +550,7 @@ class AdSkipperService : AccessibilityService() {
             // Quảng cáo dạng "1/3" (playable, không có nút đóng): tắt app + mở lại
             if (AdDetector.isPlayableAd(root) &&
                 lastAdStartTime > 0 &&
-                now - lastAdStartTime >= 8000 &&
+                now - lastAdStartTime >= 10000 &&
                 now - lastForcedRestartTime >= FORCED_RESTART_COOLDOWN_MS &&
                 !restartingGame
             ) {
