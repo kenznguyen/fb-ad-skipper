@@ -948,8 +948,9 @@ class AdSkipperService : AccessibilityService() {
 
         // 1) Popup nhận thưởng / nút Nhận
         val claimButton = AdDetector.findClaimButton(root)
+        // Luôn cần tiêu đề thưởng để tránh bấm nhầm nút "Yêu cầu"/"Nhận" ngoài popup.
         if (claimButton != null && now >= nextClaimAllowedAt &&
-            (!adWindow || AdDetector.hasRewardTitle(root))
+            AdDetector.hasRewardTitle(root)
         ) {
             if (canClick(now)) {
                 if (performReliableClickOnNode(claimButton)) {

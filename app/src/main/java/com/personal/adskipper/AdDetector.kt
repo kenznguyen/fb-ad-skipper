@@ -197,14 +197,18 @@ object AdDetector {
      */
     private val CLAIM_REWARD_TEXTS = listOf(
         "nhận", "nhận thêm", "nhận quà", "nhận thưởng", "nhận ngay",
-        "nhận +", "nhận miễn phí",
+        "nhận +", "nhận miễn phí", "yêu cầu", "xem video",
         "claim", "claim reward", "collect", "collect reward",
-        "receive", "get reward"
+        "receive", "get reward", "watch video"
     )
 
     private val REWARD_TITLE_KEYWORDS = listOf(
         "phần thưởng", "nhận thêm", "nhận quà", "nhận thưởng", "thưởng",
-        "free gift", "gift", "quà", "chúc mừng"
+        "free gift", "gift", "quà", "chúc mừng",
+        // Các dạng popup của Bubble Crush / game khác
+        "hoàn thành", "vượt qua", "đạt được", "nhận được", "quà tặng",
+        "mở khóa", "tăng cấp", "chiến thắng", "thành công",
+        "reward", "bonus", "congratulations", "level up", "you win", "great job"
     )
 
     private fun normalize(raw: String?): String = raw?.trim()?.lowercase() ?: ""
