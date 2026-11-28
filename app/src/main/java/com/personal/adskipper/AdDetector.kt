@@ -98,7 +98,8 @@ object AdDetector {
         "\u00D7", "\u2715", "\u2716", "\u2717", "\u2718",
         "dismiss",
         "bỏ qua", "bỏ qua qc", "bỏ qua quảng cáo",
-        "đóng", "đóng qc", "đóng quảng cáo", "tắt", "tắt qc"
+        "đóng", "đóng qc", "đóng quảng cáo", "tắt", "tắt qc",
+        "close it", "đóng quảng cáo này"
     )
 
     /**
@@ -572,6 +573,23 @@ object AdDetector {
     /**
      * Phát hiện popup feedback cả khi chỉ có icon (không có text dễ thấy).
      */
+    /**
+     * Hộp xác nhận "Confirm to close? / You will not be rewarded...".
+     * Không được bấm "Continue" ở đây vì nó khiến quảng cáo chạy tiếp.
+     */
+    fun hasConfirmCloseDialog(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+        val hints = listOf("confirm to close", "you will not be rewarded", "xác nhận đóng")
+        return hints.any { hint ->
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(hint)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            nodes.any { it.isVisibleToUser }
+        }
+    }
+
     fun hasFeedbackPopup(rootNode: AccessibilityNodeInfo?): Boolean {
         if (rootNode == null) return false
         for (kw in FEEDBACK_POPUP_TEXTS) {

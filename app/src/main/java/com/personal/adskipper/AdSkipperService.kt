@@ -877,6 +877,10 @@ class AdSkipperService : AccessibilityService() {
             confirmAdSkipped(now)
         }
 
+        // Đang trong quảng cáo có đồng hồ "x s left to rewarded":
+        // KHÔNG bấm gì (đặc biệt "Continue" trong hộp "Confirm to close?").
+        if (adWindow && rewardWaitSeconds > 0 && now < rewardWaitUntil) return
+
         // 1) Popup nhận thưởng / nút Nhận
         val claimButton = AdDetector.findClaimButton(root)
         if (claimButton != null && (!adWindow || AdDetector.hasRewardTitle(root))) {
@@ -898,7 +902,7 @@ class AdSkipperService : AccessibilityService() {
             closeButton = AdDetector.findCloseButton(
                 root,
                 allowEmptySquare = true,
-                allowWeakTexts = true
+                allowWeakTexts = !AdDetector.hasConfirmCloseDialog(root)
             )
             // Fallback theo vị trí (Klick'r): nút X luôn ở góc trên
             if (closeButton == null) {
@@ -936,11 +940,8 @@ class AdSkipperService : AccessibilityService() {
         if (adWindow) {
             onGameBoard = false
 
-            // QC thưởng "25s left to rewarded": chờ đúng số giây đó trước khi
-            // coi là kẹt. Nếu hết giờ mà vẫn không về game thì khởi động lại.
-            if (rewardWaitSeconds > 0 && now < rewardWaitUntil) {
-                return
-            }
+            // QC thưởng "25s left to rewarded": hết giờ mà vẫn không về game
+            // thì khởi động lại (đã chờ ở bước trên).
             if (rewardWaitSeconds > 0 && now >= rewardWaitUntil &&
                 now >= nextForcedRestartAllowedAt && !restartingGame
             ) {
