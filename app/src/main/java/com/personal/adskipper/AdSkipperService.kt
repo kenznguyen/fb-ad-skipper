@@ -236,10 +236,11 @@ class AdSkipperService : AccessibilityService() {
         // (điểm, thanh trạng thái, nút cửa hàng/quảng cáo) để không mở nhầm Play Store.
         // Vùng bàn chơi thực tế (dựa trên phân tích ảnh chụp màn hình):
         // x: 0.25w..0.90w, y: 0.46h..0.65h
-        val xMin = (w * 0.25).toInt()
-        val xMax = (w * 0.90).toInt()
-        val yMin = (h * 0.46).toInt()
-        val yMax = (h * 0.65).toInt()
+        // Chỉ bấm vào trung tâm bàn chơi (tránh các nút cửa hàng/UI ở hai bên và trên/dưới)
+        val xMin = (w * 0.37).toInt()
+        val xMax = (w * 0.63).toInt()
+        val yMin = (h * 0.50).toInt()
+        val yMax = (h * 0.62).toInt()
         if (xMax <= xMin || yMax <= yMin) return
 
         val x = xMin + (Math.random() * (xMax - xMin)).toInt()
