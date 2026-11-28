@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hình phần trên icon launcher: lát dưa hấu -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Vỏ xanh -->
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M54,30 L80,74 L28,74 Z" />
+
+    <!-- Thịt hồng -->
+    <path
+        android:fillColor="#F44336"
+        android:pathData="M54,38 L73,68 L35,68 Z" />
+
+    <!-- Hạt -->
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M50,52 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z" />
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M54,58 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z" />
+    <path
+        android:fillColor="#4CAF50"
+        android:pathData="M48,58 a1.8,1.8 0 1,0 3.6,0 a1.8,1.8 0 1,0 -3.6,0 Z" />
+
+</vector>
