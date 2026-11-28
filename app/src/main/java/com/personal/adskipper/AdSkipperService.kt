@@ -691,39 +691,65 @@ class AdSkipperService : AccessibilityService() {
         false
     }
 
-    /** Fallback khi service bị hệ thống chặn background activity start. */
-    private fun launchViaShell(target: String): Boolean = try {
-        val component = packageManager.getLaunchIntentForPackage(target)
-            ?.component?.flattenToString()
-        if (component.isNullOrEmpty()) {
-            log("❌ Không tìm thấy component để mở lại $target")
-            false
-        } else {
-            val proc = Runtime.getRuntime().exec(
-                arrayOf("am", "start", "-n", component, "--activity-clear-task")
-            )
-            proc.waitFor()
-            log("🔄 Đã gọi am start mở lại $target")
-            true
+    /**
+     * Mở app bằng cách chạm vào icon trên màn hình Home. MIUI chặn startActivity
+     * từ service/background, nhưng gesture tap thì được coi như thao tác người dùng.
+     */
+    private fun tapHomeAppIcon(target: String): Boolean {
+        val label = try {
+            packageManager.getApplicationLabel(
+                packageManager.getApplicationInfo(target, 0)
+            ).toString()
+        } catch (e: Exception) {
+            target
         }
-    } catch (e: Exception) {
-        Log.w(TAG, "am start lỗi: ${e.message}")
-        false
+        val root = safeRoot() ?: return false
+        var match: AccessibilityNodeInfo? = null
+        var budget = 300
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 20 || budget <= 0 || match != null) return
+            budget--
+            val text = node.text?.toString()?.trim()?.lowercase() ?: ""
+            val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
+            val l = label.lowercase()
+            if ((text == l || desc == l || text.contains(l) || desc.contains(l)) &&
+                node.isVisibleToUser
+            ) {
+                match = node
+                return
+            }
+            for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
+        }
+        visit(root, 0)
+
+        val node = match
+        if (node == null) {
+            root.recycle()
+            return false
+        }
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        val clicked = if (r.width() > 0 && r.height() > 0) {
+            dispatchTap(r.centerX(), r.centerY())
+        } else {
+            performClickOnNode(node)
+        }
+        root.recycle()
+        if (clicked) log("🔄 Đã chạm icon '$label' để mở lại $target")
+        return clicked
     }
 
     /**
-     * Thoát đa nhiệm/Home rồi mở lại game. Nếu lần 1 không lên foreground thì
-     * fallback sang `am start` (bypass background-start restriction của ROM).
+     * Về Home rồi chạm icon app để mở lại. Nếu không thấy icon, thử startActivity.
      */
     private fun launchGameWithRetry(target: String, attempt: Int = 0) {
-        // Quan trọng: đang ở recents/home thì startActivity có thể bị đẩy ra sau.
         performGlobalAction(GLOBAL_ACTION_HOME)
         handler.postDelayed({
             if (!isRunning) {
                 finishRestart()
                 return@postDelayed
             }
-            val launched = if (attempt == 0) launchViaStartActivity(target) else launchViaShell(target)
+            val launched = if (attempt == 0) tapHomeAppIcon(target) else launchViaStartActivity(target)
             if (!launched) {
                 finishRestart()
                 return@postDelayed
@@ -737,14 +763,14 @@ class AdSkipperService : AccessibilityService() {
                     log("✅ $target đã lên foreground")
                     finishRestart()
                 } else if (attempt < 1) {
-                    log("⚠️ $target chưa lên foreground — fallback am start")
+                    log("⚠️ $target chưa lên foreground — thử startActivity")
                     launchGameWithRetry(target, 1)
                 } else {
                     log("❌ Vẫn không đưa được $target lên foreground")
                     finishRestart()
                 }
             }, randBetween(1200, 1800))
-        }, randBetween(350, 650))
+        }, randBetween(500, 900))
     }
 
     /** Vuốt card đang focus trong màn hình đa nhiệm lên trên để tắt nó. */
