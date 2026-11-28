@@ -158,6 +158,9 @@ class AdSkipperService : AccessibilityService() {
     // Tránh tăng bộ đếm liên tục khi nút X tồn tại nhưng chưa đóng được quảng cáo
     private var lastSkipCountTime = 0L
 
+    private var lastOpenDialogDenyTime = 0L
+    private val OPEN_DIALOG_DENY_COOLDOWN_MS = 3000L
+
     // Theo dõi app foreground gần nhất để phát hiện bị đưa sang Play Store/web
     private var lastForegroundPackage: String? = null
     private var lastTrackedApp: String? = null
@@ -938,6 +941,10 @@ class AdSkipperService : AccessibilityService() {
      * @return true nếu đã bấm được nút Từ chối
      */
     private fun handleOpenAppDialog(root: AccessibilityNodeInfo): Boolean {
+        val now = System.currentTimeMillis()
+        // Cooldown để tránh bấm lặp khi popup feedback/ad liên tục trigger
+        if (now - lastOpenDialogDenyTime < OPEN_DIALOG_DENY_COOLDOWN_MS) return false
+
         // Chỉ xử lý khi hộp thoại có nội dung "open"/"mở" + "allow/cho phép/deny"
         val hasOpen = hasAnyText(root, listOf("open", "mở"))
         if (!hasOpen) return false
@@ -956,6 +963,7 @@ class AdSkipperService : AccessibilityService() {
         val negativeById = byId.firstOrNull { it.isVisibleToUser }
         if (negativeById != null && performClickOnNode(negativeById)) {
             lastClickTime = System.currentTimeMillis()
+            lastOpenDialogDenyTime = System.currentTimeMillis()
             markProgress()
             log("Đã bấm Từ chối hộp thoại mở app khác")
             return true
@@ -976,6 +984,7 @@ class AdSkipperService : AccessibilityService() {
                 if (label == text && node.isVisibleToUser) {
                     if (performClickOnNode(node)) {
                         lastClickTime = System.currentTimeMillis()
+                        lastOpenDialogDenyTime = System.currentTimeMillis()
                         markProgress()
                         log("Đã bấm Từ chối hộp thoại mở app khác")
                         return true
@@ -993,7 +1002,8 @@ class AdSkipperService : AccessibilityService() {
             } catch (_: Exception) {
                 emptyList()
             }
-            if (nodes.isNotEmpty()) return true
+            // Chỉ coi là hộp thoại hệ thống nếu text ngắn (tránh khớp URL dài trong quảng cáo)
+            if (nodes.any { it.isVisibleToUser && (it.text?.toString()?.length ?: 0) <= 100 }) return true
         }
         return false
     }
