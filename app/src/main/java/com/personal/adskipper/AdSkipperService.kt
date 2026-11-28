@@ -687,22 +687,28 @@ class AdSkipperService : AccessibilityService() {
         return p
     }
 
-    private fun currentRootClassName(): String? {
-        val root = safeRoot() ?: return null
-        val c = try {
-            root.className?.toString()
-        } catch (e: Exception) {
-            null
-        }
-        root.recycle()
-        return c
-    }
-
-    /** Chỉ vuốt khi class thực sự là màn hình đa nhiệm (không phải Home thường). */
+    /**
+     * MIUI dùng chung class Launcher cho Home và đa nhiệm, nhưng đa nhiệm có
+     * node `com.miui.home:id/recents_container` — dùng id này để phân biệt.
+     */
     private fun isRecentsVisibleNow(): Boolean {
-        val cls = currentRootClassName() ?: return false
-        return cls.contains("recent", ignoreCase = true) ||
-            cls.contains("overview", ignoreCase = true)
+        val root = safeRoot() ?: return false
+        var found = false
+        var budget = 200
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 20 || budget <= 0 || found) return
+            budget--
+            val id = node.viewIdResourceName?.lowercase() ?: ""
+            val cls = node.className?.toString()?.lowercase() ?: ""
+            if (id.contains("recents") || cls.contains("recent") || cls.contains("overview")) {
+                found = true
+                return
+            }
+            for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
+        }
+        visit(root, 0)
+        root.recycle()
+        return found
     }
 
     /** Xóa sạch trạng thái restart (dùng cả khi service bị ngắt giữa chừng). */
@@ -740,12 +746,21 @@ class AdSkipperService : AccessibilityService() {
      * từ service/background, nhưng gesture tap thì được coi như thao tác người dùng.
      */
     private fun tapHomeAppIcon(target: String): Boolean {
-        val label = try {
+        var label = try {
             packageManager.getApplicationLabel(
                 packageManager.getApplicationInfo(target, 0)
             ).toString()
         } catch (e: Exception) {
-            target
+            ""
+        }
+        // PM đôi khi trả chính package name (app vừa bị kill) — dùng nhãn dự phòng.
+        if (label.isEmpty() || label == target) {
+            label = when (target) {
+                "com.omndev.mqgame.globeblast" -> "Orb Quest"
+                "com.shadowgames.dev.crystal.blast" -> "Crystal Blast"
+                "com.bubble.crush.stick.magicgames" -> "Bubble Crush"
+                else -> target.substringAfterLast('.')
+            }
         }
         val root = safeRoot() ?: return false
         var match: AccessibilityNodeInfo? = null
