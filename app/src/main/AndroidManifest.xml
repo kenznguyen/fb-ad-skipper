@@ -3,6 +3,8 @@
 
     <!-- Cho phép kill process nền để khởi động lại game khi bị kẹt -->
     <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+    <!-- Cho phép tắt tiếng khi quảng cáo chạy -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <!--
         Quyền truy vấn package: cần thiết để getLaunchIntentForPackage()

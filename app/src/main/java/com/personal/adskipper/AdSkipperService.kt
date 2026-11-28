@@ -11,7 +11,7 @@ import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Path
-import android.graphics.Rect
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -116,6 +116,18 @@ class AdSkipperService : AccessibilityService() {
     private var resumeBallTapTime = 0L
     private val RESUME_BALL_TAP_DELAY = 5000L
 
+    // Tắt tiếng khi quảng cáo chạy
+    private val audioManager: AudioManager by lazy {
+        getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    private var savedMusicVolume = -1
+    private var isMutedForAd = false
+
+    // Theo dõi quảng cáo "1/3" (playable) để tắt app + mở lại
+    private var lastAdStartTime = 0L
+    private var lastForcedRestartTime = 0L
+    private val FORCED_RESTART_COOLDOWN_MS = 90_000L
+
     // Tránh chụp màn hình chồng chéo
     @Volatile
     private var screenshotInFlight = false
@@ -183,6 +195,7 @@ class AdSkipperService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacks(tickRunnable)
+        if (isMutedForAd) restoreVolumeAfterAd()
         try {
             analysisExecutor.shutdownNow()
         } catch (_: Exception) {
@@ -434,6 +447,37 @@ class AdSkipperService : AccessibilityService() {
     }
 
     // ---------------------------------------------------------------------
+    // Âm lượng: tắt tiếng khi quảng cáo chạy
+    // ---------------------------------------------------------------------
+
+    private fun muteForAd() {
+        try {
+            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+            if (savedMusicVolume < 0) savedMusicVolume = cur
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            isMutedForAd = true
+            Log.d(TAG, "Đã tắt tiếng quảng cáo (volume $cur -> 0, max=$max)")
+        } catch (e: Exception) {
+            Log.w(TAG, "Tắt tiếng lỗi: ${e.message}")
+        }
+    }
+
+    private fun restoreVolumeAfterAd() {
+        try {
+            if (savedMusicVolume >= 0) {
+                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, savedMusicVolume, 0)
+                Log.d(TAG, "Đã khôi phục âm lượng: $savedMusicVolume")
+            }
+            isMutedForAd = false
+            savedMusicVolume = -1
+        } catch (e: Exception) {
+            Log.w(TAG, "Khôi phục âm lượng lỗi: ${e.message}")
+            isMutedForAd = false
+        }
+    }
+
+    // ---------------------------------------------------------------------
     // Xử lý màn hình hiện tại
     // ---------------------------------------------------------------------
 
@@ -447,6 +491,15 @@ class AdSkipperService : AccessibilityService() {
         val classAd = AdDetector.isAdWindow(pkg, windowClass)
         val contentAd = AdDetector.rootLooksLikeAd(root)
         val adWindow = classAd || contentAd
+
+        // Tắt tiếng khi quảng cáo chạy, khôi phục khi về bàn chơi
+        if (adWindow) {
+            if (!isMutedForAd) muteForAd()
+            if (lastAdStartTime == 0L) lastAdStartTime = now
+        } else {
+            if (isMutedForAd) restoreVolumeAfterAd()
+            lastAdStartTime = 0L
+        }
 
         // 1) Popup nhận thưởng / nút Nhận
         val claimButton = AdDetector.findClaimButton(root)
@@ -490,9 +543,19 @@ class AdSkipperService : AccessibilityService() {
             return
         }
 
-        // 3) Vẫn đang trong quảng cáo (đếm ngược) -> không bấm banh
+        // 3) Vẫn đang trong quảng cáo (đếm ngược/playable) -> xử lý đặc biệt
         if (adWindow) {
             onGameBoard = false
+            // Quảng cáo dạng "1/3" (playable, không có nút đóng): tắt app + mở lại
+            if (AdDetector.isPlayableAd(root) &&
+                lastAdStartTime > 0 &&
+                now - lastAdStartTime >= 8000 &&
+                now - lastForcedRestartTime >= FORCED_RESTART_COOLDOWN_MS &&
+                !restartingGame
+            ) {
+                lastForcedRestartTime = now
+                restartTrackedGame(pkg, "Quảng cáo dạng 1/3 không đóng được")
+            }
             return
         }
 

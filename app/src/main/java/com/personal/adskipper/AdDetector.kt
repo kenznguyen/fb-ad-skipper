@@ -437,8 +437,44 @@ object AdDetector {
     }
 
     /**
-     * Cửa sổ hiện tại có phải activity quảng cáo không (dựa trên class name).
+     * Quảng cáo dạng playable "quảng cáo 1/3", "quảng cáo 2/3"... không có nút đóng,
+     * cần tắt app + mở lại để bỏ qua.
      */
+    fun isPlayableAd(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+        // Tìm text "quảng cáo X/Y" hoặc "ad X/Y"
+        val nodes = try {
+            rootNode.findAccessibilityNodeInfosByText("quảng cáo")
+        } catch (_: Exception) {
+            emptyList()
+        }
+        for (node in nodes) {
+            val t = node.text?.toString() ?: continue
+            if (PLAYABLE_AD_REGEX.containsMatchIn(t)) return true
+            val d = node.contentDescription?.toString()
+            if (d != null && PLAYABLE_AD_REGEX.containsMatchIn(d)) return true
+        }
+        // Fallback: quét cây
+        return containsPlayableAd(rootNode, depth = 0)
+    }
+
+    private val PLAYABLE_AD_REGEX = Regex(
+        "quảng cáo\\s*\\d+\\s*/\\s*\\d+",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun containsPlayableAd(node: AccessibilityNodeInfo, depth: Int): Boolean {
+        if (depth > 15) return false
+        val t = node.text?.toString()
+        if (t != null && PLAYABLE_AD_REGEX.containsMatchIn(t)) return true
+        val d = node.contentDescription?.toString()
+        if (d != null && PLAYABLE_AD_REGEX.containsMatchIn(d)) return true
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            if (containsPlayableAd(child, depth + 1)) return true
+        }
+        return false
+    }
     fun isAdWindow(packageName: String, className: String?): Boolean {
         val p = packageName.lowercase()
         if (AD_SDK_HINTS.any { p.contains(it) }) return true
