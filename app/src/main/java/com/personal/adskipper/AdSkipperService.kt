@@ -49,6 +49,27 @@ class AdSkipperService : AccessibilityService() {
         @Volatile
         var isRunning = false
             private set
+
+        // Package Play Store và trình duyệt — nếu người dùng bấm nhầm sang đây
+        // từ app FB Ad Skipper, tự động quay lại app.
+        val PLAY_STORE_PACKAGES = setOf(
+            "com.android.vending",
+            "com.google.android.apps.playconsole"
+        )
+        val BROWSER_PACKAGES = setOf(
+            "com.android.chrome",
+            "com.android.browser",
+            "org.mozilla.firefox",
+            "com.microsoft.emmx",
+            "com.opera.browser",
+            "com.opera.mini.native",
+            "com.brave.browser",
+            "com.sec.android.app.sbrowser",
+            "com.UCMobile.intl",
+            "com.qihoo.browser",
+            "com.duckduckgo.mobile.android",
+            "org.torproject.torbrowser"
+        )
     }
 
     private lateinit var prefs: SharedPreferences
@@ -60,6 +81,9 @@ class AdSkipperService : AccessibilityService() {
 
     // Đếm số lần đã bỏ qua quảng cáo trong session này
     private var sessionSkipCount = 0
+
+    // Theo dõi app foreground gần nhất để phát hiện bấm nhầm sang Play Store/web
+    private var lastForegroundPackage: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -94,12 +118,34 @@ class AdSkipperService : AccessibilityService() {
         sendBroadcastUpdate()
     }
 
+    /**
+     * Nếu người dùng đang ở app FB Ad Skipper và bấm nhầm mở Ch Play/web,
+     * tự động bấm Back để quay lại app.
+     */
+    private fun handleAccidentalNavigation(pkg: String) {
+        if (pkg == packageName) {
+            lastForegroundPackage = pkg
+            return
+        }
+        if (lastForegroundPackage == packageName &&
+            (pkg in PLAY_STORE_PACKAGES || pkg in BROWSER_PACKAGES)) {
+            Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại app")
+            handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 400)
+        }
+        lastForegroundPackage = pkg
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
 
         val packageName = event.packageName?.toString() ?: return
 
-        // Chỉ xử lý sự kiện từ Fruit Blast
+        // Cơ chế quay lại app khi bấm nhầm sang Ch Play / web
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            handleAccidentalNavigation(packageName)
+        }
+
+        // Chỉ xử lý sự kiện từ các app được theo dõi
         if (!FRUIT_BLAST_PACKAGES.contains(packageName)) return
 
         // Kiểm tra cooldown để tránh spam click
