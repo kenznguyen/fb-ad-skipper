@@ -232,11 +232,12 @@ class AdSkipperService : AccessibilityService() {
         val h = metrics.heightPixels
         if (w <= 0 || h <= 0) return
 
-        // Vùng chơi: tránh viền trên (điểm/thanh trạng thái) và viền dưới (nút điều khiển)
-        val xMin = (w * 0.15).toInt()
-        val xMax = (w * 0.85).toInt()
-        val yMin = (h * 0.25).toInt()
-        val yMax = (h * 0.75).toInt()
+        // Vùng chơi: chỉ bấm vào khu vực trung tâm bàn chơi, tránh viền và các nút UI
+        // (điểm, thanh trạng thái, nút cửa hàng/quảng cáo) để không mở nhầm Play Store.
+        val xMin = (w * 0.25).toInt()
+        val xMax = (w * 0.75).toInt()
+        val yMin = (h * 0.35).toInt()
+        val yMax = (h * 0.65).toInt()
         if (xMax <= xMin || yMax <= yMin) return
 
         val x = xMin + (Math.random() * (xMax - xMin)).toInt()
