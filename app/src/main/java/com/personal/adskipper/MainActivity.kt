@@ -8,8 +8,6 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.View
-import android.widget.CompoundButton
-import androidx.appcompat.widget.SwitchCompat
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.personal.adskipper.databinding.ActivityMainBinding
@@ -28,6 +26,9 @@ import java.util.Locale
 class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
+
+    // Tránh ghi đè preference khi tự đặt lại trạng thái Switch theo service
+    private var suppressToggleSave = false
 
     // BroadcastReceiver nhận cập nhật từ AdSkipperService
     private val statsReceiver = object : BroadcastReceiver() {
@@ -77,24 +78,32 @@ class MainActivity : AppCompatActivity() {
     private fun setupToggle() {
         val prefs = getSharedPreferences(AdSkipperService.PREFS_NAME, MODE_PRIVATE)
         val switchEnabled = binding.switchEnabled
-        switchEnabled.isChecked = prefs.getBoolean(AdSkipperService.KEY_SERVICE_ENABLED, true)
+
+        // Đặt trạng thái ban đầu TRƯỚC khi gắn listener để không ghi đè preference.
+        val serviceOn = isAccessibilityServiceEnabled()
+        switchEnabled.isEnabled = serviceOn
+        switchEnabled.isChecked = serviceOn && prefs.getBoolean(
+            AdSkipperService.KEY_SERVICE_ENABLED, true
+        )
 
         switchEnabled.setOnCheckedChangeListener { _, isChecked ->
+            if (suppressToggleSave) return@setOnCheckedChangeListener
             prefs.edit().putBoolean(AdSkipperService.KEY_SERVICE_ENABLED, isChecked).apply()
             val msg = if (isChecked) "Đã bật tự động" else "Đã tắt tự động (service vẫn chạy nền)"
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
-
-        // Disable toggle if accessibility service is not enabled
-        updateToggleState()
     }
 
     private fun updateToggleState() {
+        val prefs = getSharedPreferences(AdSkipperService.PREFS_NAME, MODE_PRIVATE)
         val enabled = isAccessibilityServiceEnabled()
+        suppressToggleSave = true
         binding.switchEnabled.isEnabled = enabled
-        if (!enabled) {
-            binding.switchEnabled.isChecked = false
-        }
+        // Khi service tắt: hiển thị tắt nhưng GIữ preference để bật lại sau.
+        binding.switchEnabled.isChecked = enabled && prefs.getBoolean(
+            AdSkipperService.KEY_SERVICE_ENABLED, true
+        )
+        suppressToggleSave = false
     }
 
     private fun setupClickListeners() {
@@ -140,7 +149,6 @@ class MainActivity : AppCompatActivity() {
             binding.btnEnableService.text = "✅ Service đã bật"
             binding.btnEnableService.isEnabled = false
             binding.btnRefresh.visibility = View.VISIBLE
-            updateToggleState()
         } else {
             binding.tvServiceStatus.text = "⚠️ Service chưa bật"
             binding.tvServiceStatus.setTextColor(getColor(R.color.red_inactive))

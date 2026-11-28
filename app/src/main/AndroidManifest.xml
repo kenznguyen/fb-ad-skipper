@@ -13,6 +13,8 @@
     <queries>
         <!-- Orb Quest -->
         <package android:name="com.omndev.mqgame.globeblast" />
+        <!-- Crystal Blast -->
+        <package android:name="com.shadowgames.dev.crystal.blast" />
         <!-- Fruit Blast (giữ lại để sau này mở rộng phạm vi) -->
         <package android:name="com.funnyvideo.cgame.fruitblast" />
         <package android:name="com.bigfish.fruitblast" />

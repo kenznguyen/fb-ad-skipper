@@ -47,10 +47,12 @@ class AdSkipperService : AccessibilityService() {
         const val KEY_LOG = "recent_log"
         const val KEY_SERVICE_ENABLED = "service_enabled"
 
-        // Tạm thời chỉ tập trung Orb Quest; Fruit Blast loại khỏi phạm vi.
+        // Danh sách game được theo dõi: bấm banh, nhận thưởng, bỏ qua quảng cáo.
         val FRUIT_BLAST_PACKAGES = setOf(
-            // Orb Quest (đã cài trên máy này)
-            "com.omndev.mqgame.globeblast"
+            // Orb Quest
+            "com.omndev.mqgame.globeblast",
+            // Crystal Blast
+            "com.shadowgames.dev.crystal.blast"
         )
 
         // Broadcast action để cập nhật UI
@@ -148,6 +150,18 @@ class AdSkipperService : AccessibilityService() {
 
     // Đang ở màn hình chơi (không phải quảng cáo/popup)
     private var onGameBoard = false
+
+    // Vùng khay banh (tỷ lệ màn hình) theo từng game.
+    // Orb Quest: khay giữa-dưới; Crystal Blast: khay sát đáy màn hình.
+    private var ballRegion = floatArrayOf(0.26f, 0.75f, 0.60f, 0.82f)
+
+    private fun updateBallRegion(pkg: String) {
+        if (pkg == "com.shadowgames.dev.crystal.blast") {
+            ballRegion = floatArrayOf(0.15f, 0.85f, 0.72f, 0.93f)
+        } else {
+            ballRegion = floatArrayOf(0.26f, 0.75f, 0.60f, 0.82f)
+        }
+    }
 
     // Watchdog: quá 2 phút không có tiến triển thật sự thì khởi động lại game.
     private var lastProgressTime = 0L
@@ -497,6 +511,8 @@ class AdSkipperService : AccessibilityService() {
         now: Long,
         root: AccessibilityNodeInfo
     ) {
+        updateBallRegion(pkg)
+
         // Quảng cáo nếu class activity là ad HOẶC trong cây node có dấu hiệu SDK ad
         val classAd = AdDetector.isAdWindow(pkg, windowClass)
         val contentAd = AdDetector.rootLooksLikeAd(root)
@@ -628,7 +644,7 @@ class AdSkipperService : AccessibilityService() {
 
         val texts = listOf(
             "chơi ngay", "chơi tiếp", "chơi", "bắt đầu", "vào chơi",
-            "tiếp tục", "play", "start", "continue", "resume"
+            "quay lại trò chơi", "tiếp tục", "play", "start", "continue", "resume"
         )
         val dm = resources.displayMetrics
         if (dm.widthPixels <= 0 || dm.heightPixels <= 0) return false
@@ -747,7 +763,7 @@ class AdSkipperService : AccessibilityService() {
 
     /**
      * Phân tích ảnh chụp màn hình để tìm một quả banh có màu CHIẾM ĐA SỐ
-     * trong khay banh (ammo) ở nửa dưới màn hình Orb Quest.
+     * trong khay banh (ammo) ở nửa dưới màn hình (vùng theo từng game).
      *
      * Cách làm:
      *  - Lọc pixel "banh màu" theo độ rực cao (sat >= 0.5).
@@ -773,11 +789,11 @@ class AdSkipperService : AccessibilityService() {
         small.getPixels(pixels, 0, dw, 0, 0, dw, dh)
         if (small !== bitmap) small.recycle()
 
-        // Vùng khay banh của Orb Quest (đã hiệu chuẩn trên ảnh chụp thật)
-        val x0 = (dw * 0.26f).toInt().coerceIn(0, dw - 1)
-        val x1 = (dw * 0.75f).toInt().coerceIn(x0 + 1, dw)
-        val y0 = (dh * 0.60f).toInt().coerceIn(0, dh - 1)
-        val y1 = (dh * 0.82f).toInt().coerceIn(y0 + 1, dh)
+        // Vùng khay banh đã hiệu chuẩn theo từng game
+        val x0 = (dw * ballRegion[0]).toInt().coerceIn(0, dw - 1)
+        val x1 = (dw * ballRegion[1]).toInt().coerceIn(x0 + 1, dw)
+        val y0 = (dh * ballRegion[2]).toInt().coerceIn(0, dh - 1)
+        val y1 = (dh * ballRegion[3]).toInt().coerceIn(y0 + 1, dh)
 
         // Mặt nạ pixel "banh màu" (sat >= 0.5), không phụ thuộc độ sáng.
         val isBall = BooleanArray(dw * dh)
@@ -1038,8 +1054,8 @@ class AdSkipperService : AccessibilityService() {
 
     /**
      * Thực hiện click lên node.
-     * Thử performAction trực tiếp, rồi các node cha clickable,
-     * cuối cùng là tap bằng gesture đúng tâm node.
+     * Klick'r-style: ưu tiên gesture tap (có jitter nhỏ) để khó bị phát hiện
+     * hơn performAction; fallback sang performAction nếu dispatchGesture lỗi.
      */
     private fun performClickOnNode(node: AccessibilityNodeInfo): Boolean {
         if (!node.isVisibleToUser) return false
@@ -1047,14 +1063,9 @@ class AdSkipperService : AccessibilityService() {
         val r = Rect()
         node.getBoundsInScreen(r)
 
-        // Klick'r-style: ưu tiên gesture tap (khó bị phát hiện hơn performAction)
-        if (r.width() > 0 && r.height() > 0) {
-            // Thêm jitter nhỏ để mô phỏng thao tác người dùng
-            val jitterX = (Math.random() * 6 - 3).toInt()
-            val jitterY = (Math.random() * 6 - 3).toInt()
-            if (dispatchTap(r.centerX() + jitterX, r.centerY() + jitterY)) {
-                return true
-            }
+        // dispatchTap() đã tự thêm jitter; không cộng jitter ở đây lần nữa.
+        if (r.width() > 0 && r.height() > 0 && dispatchTap(r.centerX(), r.centerY())) {
+            return true
         }
 
         // Phương thức 1: performAction trực tiếp (fallback)
