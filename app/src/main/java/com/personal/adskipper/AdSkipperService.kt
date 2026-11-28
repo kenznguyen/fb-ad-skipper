@@ -125,7 +125,6 @@ class AdSkipperService : AccessibilityService() {
      * tự động bấm Back để quay lại app.
      */
     private fun handleAccidentalNavigation(pkg: String) {
-        Log.i(TAG, "handleAccidentalNavigation pkg=$pkg last=$lastForegroundPackage tracked=$lastTrackedApp")
         if (pkg == packageName) {
             lastForegroundPackage = pkg
             lastTrackedApp = pkg
@@ -153,12 +152,6 @@ class AdSkipperService : AccessibilityService() {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
-
-        // Debug: theo dõi event của chính app / Chrome để chẩn đoán auto-back
-        val dbgPkg = event.packageName?.toString()
-        if (dbgPkg == "com.personal.adskipper" || dbgPkg == "com.android.chrome") {
-            Log.i(TAG, "onAccessibilityEvent type=${event.eventType} pkg=$dbgPkg")
-        }
 
         val packageName = event.packageName?.toString() ?: return
 
