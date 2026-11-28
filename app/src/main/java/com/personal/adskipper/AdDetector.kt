@@ -210,30 +210,30 @@ object AdDetector {
     }
 
     /**
-     * Từ khóa nhận biết popup "nhận thưởng" — KHÔNG phải quảng cáo,
-     * KHÔNG bấm tắt; trên popup này chỉ nên bấm nút nhận thưởng.
-     */
-    private val REWARD_POPUP_KEYWORDS = listOf(
-        "phần thưởng", "nhận thêm", "nhận quà", "nhận thưởng", "thưởng",
-        "reward", "rewards", "claim", "claim reward", "free gift", "gift", "quà"
-    )
-
-    /**
      * Kiểm tra cửa sổ hiện tại có phải popup nhận thưởng không
-     * (có nút/label nhận thưởng hoặc tiêu đề phần thưởng).
-     * Nếu là popup nhận thưởng, KHÔNG auto-click nút đóng.
+     * (tiêu đề phần thưởng + nút Nhận/claim). Nếu là popup này,
+     * KHÔNG auto-click nút đóng, chỉ bấm nút nhận thưởng.
+     *
+     * Chỉ coi là reward popup khi có nút nhận thưởng (Nhận/claim/collect/receive),
+     * để tránh coi rewarded ad (vd MBRewardVideoActivity có chữ "reward" nhưng không có nút Nhận)
+     * là reward popup và không đóng được.
      */
     fun isRewardPopup(rootNode: AccessibilityNodeInfo?): Boolean {
         if (rootNode == null) return false
-        return containsRewardKeyword(rootNode, depth = 0)
+        return containsRewardTitleKeyword(rootNode, depth = 0) && findClaimButton(rootNode) != null
     }
 
-    private fun containsRewardKeyword(node: AccessibilityNodeInfo, depth: Int): Boolean {
+    private val REWARD_TITLE_KEYWORDS = listOf(
+        "phần thưởng", "nhận thêm", "nhận quà", "nhận thưởng", "thưởng",
+        "free gift", "gift", "quà"
+    )
+
+    private fun containsRewardTitleKeyword(node: AccessibilityNodeInfo, depth: Int): Boolean {
         if (depth > 15) return false
 
         val text = node.text?.toString()?.trim()?.lowercase() ?: ""
         val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
-        if (REWARD_POPUP_KEYWORDS.any { k ->
+        if (REWARD_TITLE_KEYWORDS.any { k ->
                 val kw = k.lowercase()
                 (text.isNotEmpty() && text.contains(kw)) ||
                 (desc.isNotEmpty() && desc.contains(kw))
@@ -243,7 +243,7 @@ object AdDetector {
 
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val found = containsRewardKeyword(child, depth + 1)
+            val found = containsRewardTitleKeyword(child, depth + 1)
             // Giải phóng node con sau khi kiểm tra để tránh memory leak
             try { child.recycle() } catch (_: Exception) {}
             if (found) return true
