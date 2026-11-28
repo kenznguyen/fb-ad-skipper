@@ -262,7 +262,19 @@ object AdDetector {
             "com.smartdigimkt.sdk.basead.ui.ATPortraitActivity",
             "com.smartdigimkt.sdk",
             "com.smartdigimkt",
-            "ATPortraitActivity"
+            "ATPortraitActivity",
+            // ByteDance/Pangle rewarded video (đã thấy trong log máy kia)
+            "com.bytedance.sdk.openadsdk.activity.TTRewardExpressVideoActivity",
+            "com.bytedance.sdk.openadsdk",
+            "TTRewardExpressVideoActivity",
+            // MBridge/Mintegral (Orb Quest có SDK này)
+            "com.mbridge.msdk",
+            "mbridge",
+            // Vungle (đã có class VungleActivity, bổ sung package)
+            "com.vungle.warren",
+            "vungle",
+            // AppLovin MAX mediation (Orb Quest/AppLovin)
+            "com.applovin"
         )
         return adClasses.any { className?.contains(it) == true } ||
                className?.lowercase()?.contains("ad") == true
