@@ -136,9 +136,13 @@ class AdSkipperService : AccessibilityService() {
             pkg.endsWith(".inputmethod") ||
             pkg.contains("inputmethod")) return
 
-        if (lastForegroundPackage == packageName &&
+        // Quay lại app đang xem (FB Ad Skipper / Fruit Blast / Orb Quest)
+        // nếu bấm nhầm sang Ch Play / web
+        val trackedApp = lastForegroundPackage == packageName ||
+            FRUIT_BLAST_PACKAGES.contains(lastForegroundPackage)
+        if (trackedApp &&
             (pkg in PLAY_STORE_PACKAGES || pkg in BROWSER_PACKAGES)) {
-            Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại app")
+            Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại $lastForegroundPackage")
             lastForegroundPackage = pkg
             handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 400)
             return
