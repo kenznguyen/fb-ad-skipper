@@ -81,6 +81,11 @@ class AdSkipperService : AccessibilityService() {
     private val MIN_BALL_TAP_INTERVAL = 3000L
     private var ballTapCount = 0
 
+    // Sau khi nhận thưởng/đóng quảng cáo, tạm dừng bấm bóng để chờ game
+    // quay lại màn hình chính rồi mới tiếp tục vòng lặp.
+    private var resumeBallTapTime = 0L
+    private val RESUME_BALL_TAP_DELAY = 5000L
+
     // Đếm số lần đã bỏ qua quảng cáo trong session này
     private var sessionSkipCount = 0
 
@@ -183,6 +188,8 @@ class AdSkipperService : AccessibilityService() {
                 val clicked = performClickOnNode(claimButton)
                 if (clicked) {
                     lastClickTime = now
+                    // Chờ animation nhận thưởng kết thúc và về màn hình chính
+                    resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
                     Log.i(TAG, "Đã bấm Nhận nhận thưởng (không bấm tắt popup)")
                 }
             }
@@ -201,8 +208,17 @@ class AdSkipperService : AccessibilityService() {
             val clicked = performClickOnNode(closeButton)
             if (clicked) {
                 lastClickTime = now
+                // Chờ quảng cáo đóng hẳn rồi mới tiếp tục bấm bóng
+                resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
                 onAdSkipped(packageName, event.className?.toString())
             }
+            rootNode.recycle()
+            return
+        }
+
+        // Đang ở cửa sổ quảng cáo nhưng chưa có nút đóng (vd đang đếm ngược):
+        // không bấm bóng, chờ sự kiện sau để tìm nút đóng.
+        if (adWindow) {
             rootNode.recycle()
             return
         }
@@ -221,18 +237,16 @@ class AdSkipperService : AccessibilityService() {
      * Dừng tự động khi popup nhận thưởng xuất hiện (xử lý ở nhánh reward popup).
      */
     private fun tryTapRandomBall(now: Long) {
+        // Đang chờ quay lại màn hình chính sau khi nhận thưởng/đóng quảng cáo
+        if (now < resumeBallTapTime) return
         if (now - lastBallTapTime < MIN_BALL_TAP_INTERVAL) return
         val metrics = resources.displayMetrics
         val w = metrics.widthPixels
         val h = metrics.heightPixels
         if (w <= 0 || h <= 0) return
 
-        // Vùng chơi: chỉ bấm vào khu vực trung tâm bàn chơi, tránh viền và các nút UI
-        // (điểm, thanh trạng thái, nút cửa hàng/quảng cáo) để không mở nhầm Play Store.
-        // Vùng bàn chơi thực tế (dựa trên phân tích ảnh chụp màn hình):
-        // x: 0.25w..0.90w, y: 0.46h..0.65h
-        // Chỉ bấm vào trung tâm bàn chơi (tránh các nút cửa hàng/UI ở hai bên và trên/dưới)
-        // Chỉ bấm vào rất trung tâm bàn chơi để tránh các nút cửa hàng/UI
+        // Vùng bàn chơi: chỉ bấm vào trung tâm để tránh các nút cửa hàng/UI
+        // ở hai bên và trên/dưới (dựa trên phân tích ảnh chụp màn hình Orb Quest).
         val xMin = (w * 0.45).toInt()
         val xMax = (w * 0.55).toInt()
         val yMin = (h * 0.52).toInt()
