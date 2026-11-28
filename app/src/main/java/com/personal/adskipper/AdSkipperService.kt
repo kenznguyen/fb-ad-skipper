@@ -130,7 +130,9 @@ class AdSkipperService : AccessibilityService() {
         if (lastForegroundPackage == packageName &&
             (pkg in PLAY_STORE_PACKAGES || pkg in BROWSER_PACKAGES)) {
             Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại app")
+            lastForegroundPackage = pkg
             handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 400)
+            return
         }
         lastForegroundPackage = pkg
     }
@@ -141,9 +143,7 @@ class AdSkipperService : AccessibilityService() {
         val packageName = event.packageName?.toString() ?: return
 
         // Cơ chế quay lại app khi bấm nhầm sang Ch Play / web
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            handleAccidentalNavigation(packageName)
-        }
+        handleAccidentalNavigation(packageName)
 
         // Chỉ xử lý sự kiện từ các app được theo dõi
         if (!FRUIT_BLAST_PACKAGES.contains(packageName)) return
