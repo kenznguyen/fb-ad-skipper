@@ -1,14 +1,19 @@
 package com.personal.adskipper
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityService.ScreenshotResult
+import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.graphics.Path
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.graphics.Path
 import android.util.Log
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import java.text.SimpleDateFormat
@@ -85,6 +90,9 @@ class AdSkipperService : AccessibilityService() {
     // quay lại màn hình chính rồi mới tiếp tục vòng lặp.
     private var resumeBallTapTime = 0L
     private val RESUME_BALL_TAP_DELAY = 5000L
+
+    // Tránh chụp màn hình chồng chéo
+    private var screenshotInFlight = false
 
     // Đếm số lần đã bỏ qua quảng cáo trong session này
     private var sessionSkipCount = 0
@@ -232,21 +240,230 @@ class AdSkipperService : AccessibilityService() {
     }
 
     /**
-     * Bấm vào một quả banh ngẫu nhiên trên màn hình game.
+     * Chụp màn hình, tìm một quả banh màu ngẫu nhiên rồi bấm đúng vào tâm quả banh đó.
+     * Không bấm theo toạ độ ngẫu nhiên để tránh trúng nút UI/cửa hàng.
      * Chỉ thực hiện khi đã qua thời gian cooldown giữa các lần bấm.
-     * Dừng tự động khi popup nhận thưởng xuất hiện (xử lý ở nhánh reward popup).
      */
     private fun tryTapRandomBall(now: Long) {
         // Đang chờ quay lại màn hình chính sau khi nhận thưởng/đóng quảng cáo
         if (now < resumeBallTapTime) return
         if (now - lastBallTapTime < MIN_BALL_TAP_INTERVAL) return
+        if (screenshotInFlight) return
+
+        // API < 30 không hỗ trợ chụp màn hình qua AccessibilityService:
+        // fallback bấm vào vùng trung tâm bàn chơi.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            lastBallTapTime = now
+            tapAtRandomBoardPoint()
+            return
+        }
+
+        screenshotInFlight = true
+        lastBallTapTime = now
+        try {
+            takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+                override fun onSuccess(screenshot: ScreenshotResult) {
+                    var software: Bitmap? = null
+                    val buffer = screenshot.hardwareBuffer
+                    try {
+                        val hardware = Bitmap.wrapHardwareBuffer(buffer, screenshot.colorSpace)
+                        software = hardware?.copy(Bitmap.Config.ARGB_8888, false)
+                        hardware?.recycle()
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Không đọc được ảnh chụp màn hình: ${e.message}")
+                    } finally {
+                        try { buffer.close() } catch (_: Exception) {}
+                    }
+                    screenshotInFlight = false
+
+                    val bmp = software ?: return
+                    try {
+                        val point = detectRandomBall(bmp)
+                        if (point != null) {
+                            tapAt(point.first, point.second)
+                        } else {
+                            Log.d(TAG, "Không tìm thấy banh màu, chờ lần sau")
+                        }
+                    } finally {
+                        bmp.recycle()
+                    }
+                }
+
+                override fun onFailure(errorCode: Int) {
+                    screenshotInFlight = false
+                    Log.w(TAG, "Chụp màn hình thất bại (mã $errorCode), thử lại sau")
+                }
+            })
+        } catch (e: Exception) {
+            screenshotInFlight = false
+            Log.w(TAG, "takeScreenshot lỗi: ${e.message}")
+        }
+    }
+
+    /**
+     * Phân tích ảnh chụp màn hình để tìm các quả banh màu (cụm pixel rực màu,
+     * gần tròn) trong vùng bàn chơi, rồi chọn ngẫu nhiên một quả.
+     *
+     * @return toạ độ tâm quả banh trên màn hình, hoặc null nếu không tìm thấy
+     */
+    private fun detectRandomBall(bitmap: Bitmap): Pair<Int, Int>? {
+        val srcW = bitmap.width
+        val srcH = bitmap.height
+        if (srcW <= 0 || srcH <= 0) return null
+
+        // Thu nhỏ ảnh để phân tích nhanh
+        val targetW = 270
+        val scale = targetW.toFloat() / srcW
+        val dw = targetW
+        val dh = (srcH * scale).toInt().coerceAtLeast(1)
+        val small = Bitmap.createScaledBitmap(bitmap, dw, dh, false)
+        val pixels = IntArray(dw * dh)
+        small.getPixels(pixels, 0, dw, 0, 0, dw, dh)
+        if (small !== bitmap) small.recycle()
+
+        // Vùng bàn chơi theo tỉ lệ màn hình Orb Quest
+        val x0 = (dw * 0.15f).toInt().coerceIn(0, dw - 1)
+        val x1 = (dw * 0.85f).toInt().coerceIn(x0 + 1, dw)
+        val y0 = (dh * 0.36f).toInt().coerceIn(0, dh - 1)
+        val y1 = (dh * 0.64f).toInt().coerceIn(y0 + 1, dh)
+
+        // Tìm màu nền chiếm ưu thế trong vùng bàn chơi (lượng tử 4 bit/kênh)
+        val hist = IntArray(4096)
+        for (y in y0 until y1) {
+            val row = y * dw
+            for (x in x0 until x1) {
+                val c = pixels[row + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                hist[((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)]++
+            }
+        }
+        var domKey = 0
+        var domCount = 0
+        for (i in hist.indices) {
+            if (hist[i] > domCount) {
+                domCount = hist[i]
+                domKey = i
+            }
+        }
+        val domR = (((domKey shr 8) and 0xF) shl 4) + 8
+        val domG = (((domKey shr 4) and 0xF) shl 4) + 8
+        val domB = ((domKey and 0xF) shl 4) + 8
+
+        // Mặt nạ pixel khác nền + rực màu (banh), loại nền và chữ xám
+        val mask = BooleanArray(dw * dh)
+        for (y in y0 until y1) {
+            val row = y * dw
+            for (x in x0 until x1) {
+                val c = pixels[row + x]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                val max = maxOf(r, g, b)
+                if (max < 80) continue
+                val min = minOf(r, g, b)
+                val sat = (max - min).toFloat() / max
+                if (sat < 0.30f) continue
+                val dr = r - domR
+                val dg = g - domG
+                val db = b - domB
+                if (dr * dr + dg * dg + db * db < 70 * 70) continue
+                mask[row + x] = true
+            }
+        }
+
+        // Tìm các cụm pixel màu liên thông (mỗi cụm thường là một quả banh)
+        val visited = BooleanArray(dw * dh)
+        val queue = IntArray(dw * dh)
+        val candidates = ArrayList<IntArray>() // [cx, cy, area]
+        val minArea = 15
+
+        for (y in y0 until y1) {
+            val row = y * dw
+            for (x in x0 until x1) {
+                val start = row + x
+                if (!mask[start] || visited[start]) continue
+
+                var head = 0
+                var tail = 0
+                queue[tail++] = start
+                visited[start] = true
+                var sumX = 0L
+                var sumY = 0L
+                var count = 0
+                var minX = x
+                var maxX = x
+                var minY = y
+                var maxY = y
+
+                while (head < tail) {
+                    val cur = queue[head++]
+                    val cx = cur % dw
+                    val cy = cur / dw
+                    sumX += cx
+                    sumY += cy
+                    count++
+                    if (cx < minX) minX = cx
+                    if (cx > maxX) maxX = cx
+                    if (cy < minY) minY = cy
+                    if (cy > maxY) maxY = cy
+
+                    if (cx > x0) {
+                        val ni = cur - 1
+                        if (mask[ni] && !visited[ni]) { visited[ni] = true; queue[tail++] = ni }
+                    }
+                    if (cx + 1 < x1) {
+                        val ni = cur + 1
+                        if (mask[ni] && !visited[ni]) { visited[ni] = true; queue[tail++] = ni }
+                    }
+                    if (cy > y0) {
+                        val ni = cur - dw
+                        if (mask[ni] && !visited[ni]) { visited[ni] = true; queue[tail++] = ni }
+                    }
+                    if (cy + 1 < y1) {
+                        val ni = cur + dw
+                        if (mask[ni] && !visited[ni]) { visited[ni] = true; queue[tail++] = ni }
+                    }
+                }
+
+                if (count >= minArea) {
+                    val bw = maxX - minX + 1
+                    val bh = maxY - minY + 1
+                    val ratio = bw.toFloat() / bh
+                    val cxAvg = (sumX / count).toInt()
+                    val cyAvg = (sumY / count).toInt()
+                    // Banh gần tròn và kích thước vừa phải; loại dải màu dài
+                    // (chữ, viền, thanh tiến trình) và các mảng UI quá lớn.
+                    val isBall = ratio in 0.4f..2.5f && bw in 4..40 && bh in 4..40
+                    // Loại vùng nút cửa hàng/UI ở góc trên phải
+                    val isTopRightUi = cxAvg > dw * 0.78f && cyAvg < dh * 0.40f
+                    if (isBall && !isTopRightUi) {
+                        candidates.add(intArrayOf(cxAvg, cyAvg, count))
+                    }
+                }
+            }
+        }
+
+        if (candidates.isEmpty()) return null
+
+        // Chọn ngẫu nhiên một quả banh
+        val pick = candidates[(Math.random() * candidates.size).toInt()]
+        val screenX = (pick[0] / scale).toInt().coerceIn(0, srcW - 1)
+        val screenY = (pick[1] / scale).toInt().coerceIn(0, srcH - 1)
+        Log.d(TAG, "Chọn banh màu area=${pick[2]} -> màn hình ($screenX,$screenY)")
+        return Pair(screenX, screenY)
+    }
+
+    /**
+     * Fallback khi không chụp được màn hình: bấm vào vùng trung tâm bàn chơi.
+     */
+    private fun tapAtRandomBoardPoint() {
         val metrics = resources.displayMetrics
         val w = metrics.widthPixels
         val h = metrics.heightPixels
         if (w <= 0 || h <= 0) return
 
-        // Vùng bàn chơi: chỉ bấm vào trung tâm để tránh các nút cửa hàng/UI
-        // ở hai bên và trên/dưới (dựa trên phân tích ảnh chụp màn hình Orb Quest).
         val xMin = (w * 0.45).toInt()
         val xMax = (w * 0.55).toInt()
         val yMin = (h * 0.52).toInt()
@@ -255,20 +472,25 @@ class AdSkipperService : AccessibilityService() {
 
         val x = xMin + (Math.random() * (xMax - xMin)).toInt()
         val y = yMin + (Math.random() * (yMax - yMin)).toInt()
+        tapAt(x, y)
+    }
 
-        lastBallTapTime = now
+    /**
+     * Bấm (tap) vào một toạ độ trên màn hình.
+     */
+    private fun tapAt(x: Int, y: Int) {
         ballTapCount++
-
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 50)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
 
         dispatchGesture(gesture, object : GestureResultCallback() {
             override fun onCompleted(gestureDescription: GestureDescription?) {
-                Log.d(TAG, "Đã bấm quả banh ngẫu nhiên #$ballTapCount tại ($x,$y)")
+                Log.d(TAG, "Đã bấm banh màu #$ballTapCount tại ($x,$y)")
             }
+
             override fun onCancelled(gestureDescription: GestureDescription?) {
-                Log.w(TAG, "Bấm quả banh bị huỷ")
+                Log.w(TAG, "Bấm banh bị huỷ")
             }
         }, null)
     }
