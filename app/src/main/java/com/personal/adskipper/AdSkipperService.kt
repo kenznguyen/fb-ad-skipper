@@ -728,7 +728,12 @@ class AdSkipperService : AccessibilityService() {
         // Tắt tiếng khi quảng cáo chạy, khôi phục khi về bàn chơi
         if (adWindow) {
             if (!isMutedForAd) muteForAd()
-            if (lastAdStartTime == 0L) lastAdStartTime = now
+            if (lastAdStartTime == 0L) {
+                lastAdStartTime = now
+                if (AdDetector.isRewardCountdownAd(root)) {
+                    Log.d(TAG, "Nhận diện QC thưởng dạng 'left to rewarded'")
+                }
+            }
         } else {
             if (isMutedForAd) restoreVolumeAfterAd()
             lastAdStartTime = 0L

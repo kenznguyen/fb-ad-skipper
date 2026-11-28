@@ -53,9 +53,19 @@ object AdDetector {
      * không có resource-id SDK để nhận diện. Nhận diện qua text đếm ngược.
      */
     private val REWARD_VIDEO_TEXT_HINTS = listOf(
-        "left to be rewarded", "s left", "seconds left", "rewarded after",
+        "left to be rewarded", "left to rewarded", "s to rewarded",
+        "s left", "seconds left", "rewarded after", "rewarded in",
         "video rewarded", "get rewarded", "watch to earn", "được thưởng sau",
-        "nhận thưởng sau", "xem video nhận"
+        "nhận thưởng sau", "để nhận thưởng", "xem video nhận"
+    )
+
+    /** "25s left to be rewarded", "30s left to rewarded", "0:30 left", "Còn 30s..." */
+    private val REWARD_LEFT_REGEX = Regex(
+        "(?:\\d{1,3}\\s*(?:s|sec|secs|seconds|giây)\\s*left|" +
+        "left\\s*(?:to\\s*(?:be\\s+)?rewarded|\\s*:?\\s*\\d{1,3}\\s*(?:s|sec|seconds))|" +
+        "(?:\\d{1,2}:\\d{2})\\s*left|" +
+        "còn\\s+\\d{1,3}\\s*(?:s|giây)\\s+để\\s+nhận)",
+        RegexOption.IGNORE_CASE
     )
 
     private val TIKTOK_CREATIVE_HINTS = listOf("tiktok", "trill", "douyin")
@@ -622,6 +632,32 @@ object AdDetector {
         return AD_CLASS_HINTS.any { c.contains(it) }
     }
 
+    /** Text kiểu "30s left to rewarded" có phải đồng hồ quảng cáo thưởng không. */
+    private fun matchesRewardCountdown(raw: String?): Boolean {
+        if (raw.isNullOrEmpty() || raw.length > 120) return false
+        val s = raw.lowercase()
+        return REWARD_LEFT_REGEX.containsMatchIn(s) ||
+            REWARD_VIDEO_TEXT_HINTS.any { s.contains(it) }
+    }
+
+    /** Kiểm tra toàn cây xem có đồng hồ "left to rewarded" không. */
+    fun isRewardCountdownAd(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+        var budget = 300
+        fun visit(node: AccessibilityNodeInfo?, depth: Int): Boolean {
+            if (node == null || depth > 20 || budget <= 0) return false
+            budget--
+            if (matchesRewardCountdown(node.text?.toString()) ||
+                matchesRewardCountdown(node.contentDescription?.toString())
+            ) return true
+            for (i in 0 until node.childCount) {
+                if (visit(node.getChild(i), depth + 1)) return true
+            }
+            return false
+        }
+        return visit(rootNode, 0)
+    }
+
     /**
      * Quét nội dung cây node hiện tại để tìm dấu hiệu quảng cáo thật sự
      * (resource-id của SDK, class của SDK, hoặc text đếm ngược).
@@ -668,21 +704,20 @@ object AdDetector {
             }
 
             val text = node.text?.toString()
-            if (!text.isNullOrEmpty() && text.length <= 100) {
-                val lower = text.lowercase()
+            if (!text.isNullOrEmpty() && text.length <= 120) {
                 if (COUNTDOWN_REGEX.containsMatchIn(text)) return true
-                if (REWARD_VIDEO_TEXT_HINTS.any { lower.contains(it) }) return true
+                if (matchesRewardCountdown(text)) return true
                 // Logo TikTok + ngữ cảnh thưởng -> chắc chắn là quảng cáo.
+                val lower = text.lowercase()
                 if (TIKTOK_CREATIVE_HINTS.any { lower.contains(it) } &&
                     (lower.contains("reward") || lower.contains("thưởng"))
                 ) return true
             }
 
             val desc = node.contentDescription?.toString()
-            if (!desc.isNullOrEmpty() && desc.length <= 40 &&
-                COUNTDOWN_REGEX.containsMatchIn(desc)
-            ) {
-                return true
+            if (!desc.isNullOrEmpty() && desc.length <= 120) {
+                if (COUNTDOWN_REGEX.containsMatchIn(desc)) return true
+                if (matchesRewardCountdown(desc)) return true
             }
 
             for (i in 0 until node.childCount) {
