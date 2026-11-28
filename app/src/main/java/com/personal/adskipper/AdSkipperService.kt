@@ -166,6 +166,7 @@ class AdSkipperService : AccessibilityService() {
     // Bấm banh màu
     private var nextBallAllowedAt = 0L
     private var ballTapCount = 0
+    private var lastBallSkipLogTime = 0L
 
     // Sau khi nhận thưởng/đóng quảng cáo, tạm dừng bấm bóng để chờ game
     // quay lại màn hình chính rồi mới tiếp tục vòng lặp.
@@ -1044,6 +1045,17 @@ class AdSkipperService : AccessibilityService() {
      * Không bấm theo toạ độ ngẫu nhiên để tránh trúng nút UI/cửa hàng.
      */
     private fun tryTapRandomBall(now: Long) {
+        // Log chẩn đoán mỗi 5s khi không bấm được.
+        if (now - lastBallSkipLogTime >= 5000 &&
+            (now < resumeBallTapTime || now < nextBallAllowedAt || screenshotInFlight)
+        ) {
+            lastBallSkipLogTime = now
+            Log.d(
+                TAG,
+                "Chờ bấm banh: resume=${resumeBallTapTime - now}ms, " +
+                    "gap=${nextBallAllowedAt - now}ms, shot=$screenshotInFlight"
+            )
+        }
         // Đang chờ quay lại màn hình chính sau khi nhận thưởng/đóng quảng cáo
         if (now < resumeBallTapTime) return
         if (now < nextBallAllowedAt) return
