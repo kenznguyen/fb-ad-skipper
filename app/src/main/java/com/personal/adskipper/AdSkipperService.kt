@@ -470,7 +470,17 @@ class AdSkipperService : AccessibilityService() {
         )
         if (closeButton != null) {
             if (now - lastClickTime >= MIN_CLICK_INTERVAL) {
-                if (performClickOnNode(closeButton)) {
+                val r = Rect()
+                closeButton.getBoundsInScreen(r)
+                val clicked = if (r.width() > 0 && r.height() > 0) {
+                    // Quảng cáo thường nằm trong WebView, performAction(ACTION_CLICK)
+                    // có thể báo thành công nhưng không thực sự đóng. Ưu tiên tap
+                    // bằng gesture đúng tâm nút.
+                    dispatchTap(r.centerX(), r.centerY())
+                } else {
+                    performClickOnNode(closeButton)
+                }
+                if (clicked) {
                     lastClickTime = now
                     resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
                     onGameBoard = false
