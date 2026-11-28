@@ -123,6 +123,7 @@ class AdSkipperService : AccessibilityService() {
      * tự động bấm Back để quay lại app.
      */
     private fun handleAccidentalNavigation(pkg: String) {
+        Log.i(TAG, "handleAccidentalNavigation pkg=$pkg last=$lastForegroundPackage")
         if (pkg == packageName) {
             lastForegroundPackage = pkg
             return
