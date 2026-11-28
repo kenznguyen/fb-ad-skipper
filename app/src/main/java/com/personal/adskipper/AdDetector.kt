@@ -147,6 +147,7 @@ object AdDetector {
     private val AD_SDK_HINTS = listOf(
         "bytedance", "pangle", "mbridge", "mintegral", "applovin", "unityads",
         "ironsource", "vungle", "smartdigimkt", "chartboost", "adcolony",
+        "anythink", "weblandpage",
         "inmobi", "startapp", "tapjoy", "mopub", "fyber", "smaato",
         "baidu.mobads", "qq.e", "kwad", "kuaishou", "gdt",
         // ByteDance/Pangle dùng id dạng tt_video_*, tt_reward_*
@@ -161,6 +162,8 @@ object AdDetector {
         "com.unity3d.ads",
         "com.ironsource",
         "com.vungle",
+        "com.anythink",
+        "weblandpage",
         "com.applovin",
         "com.facebook.ads",
         "com.smartdigimkt",

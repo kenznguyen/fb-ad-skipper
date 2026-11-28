@@ -107,7 +107,11 @@ class AdSkipperService : AccessibilityService() {
             "com.instagram.android",
             "com.google.android.youtube",
             "com.google.android.apps.youtube.music",
-            "com.zing.zalo"
+            "com.zing.zalo",
+            "com.shopee.vn",
+            "com.shopee.app",
+            "com.lazada.android",
+            "com.temu.android"
         )
 
         // Tên app ngoài thường xuất hiện trong hộp thoại "Cho phép mở ...?".
@@ -117,7 +121,7 @@ class AdSkipperService : AccessibilityService() {
             "tiktok", "trill", "douyin", "musically", "aweme",
             "play store", "google play", "cửa hàng play", "ch play",
             "chrome", "trình duyệt", "browser", "facebook", "instagram",
-            "youtube", "zalo"
+            "youtube", "zalo", "shopee", "lazada", "temu"
         )
 
         // Hộp thoại hệ thống hỏi "Cho phép ... mở TikTok/Ch Play?" do game/ad bật lên.
