@@ -1,0 +1,5 @@
+// Top-level build file nơi bạn có thể thêm cấu hình chung cho tất cả subproject/module.
+plugins {
+    alias(libs.plugins.android.application) apply false
+    alias(libs.plugins.kotlin.android) apply false
+}

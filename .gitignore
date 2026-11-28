@@ -1,0 +1,10 @@
+# Các file/thư mục không cần commit lên Git
+.gradle/
+.idea/
+*.iml
+local.properties
+build/
+app/build/
+captures/
+*.jks
+*.keystore

@@ -1,0 +1,213 @@
+package com.personal.adskipper
+
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.content.Intent
+import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * AdSkipperService: Accessibility Service chính
+ *
+ * Lắng nghe sự kiện UI từ Fruit Blast và tự động
+ * nhấn nút đóng/bỏ qua khi phát hiện quảng cáo.
+ */
+class AdSkipperService : AccessibilityService() {
+
+    companion object {
+        const val TAG = "AdSkipperService"
+        const val PREFS_NAME = "AdSkipperPrefs"
+        const val KEY_SKIP_COUNT = "skip_count"
+        const val KEY_LAST_SKIP = "last_skip_time"
+        const val KEY_LOG = "recent_log"
+
+        // Tên package của Fruit Blast (thêm nếu cần)
+        val FRUIT_BLAST_PACKAGES = setOf(
+            "com.bigfish.fruitblast",
+            "com.playflock.fruitblastpop",
+            "com.bigfishgames.fruitblastpopgoogleF2P"
+        )
+
+        // Broadcast action để cập nhật UI
+        const val ACTION_STATS_UPDATED = "com.personal.adskipper.STATS_UPDATED"
+        const val EXTRA_SKIP_COUNT = "skip_count"
+        const val EXTRA_LAST_SKIP = "last_skip_time"
+        const val EXTRA_LOG_LINE = "log_line"
+
+        // Singleton để kiểm tra service đang chạy
+        @Volatile
+        var isRunning = false
+            private set
+    }
+
+    private lateinit var prefs: SharedPreferences
+    private val handler = Handler(Looper.getMainLooper())
+
+    // Chống click liên tục: đợi ít nhất 1 giây giữa các lần skip
+    private var lastClickTime = 0L
+    private val MIN_CLICK_INTERVAL = 1000L
+
+    // Đếm số lần đã bỏ qua quảng cáo trong session này
+    private var sessionSkipCount = 0
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        isRunning = true
+        Log.i(TAG, "AdSkipperService đã khởi động")
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        isRunning = false
+        Log.i(TAG, "AdSkipperService đã dừng")
+    }
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+
+        // Cấu hình service lúc runtime (backup nếu XML config không hoạt động)
+        serviceInfo = serviceInfo.apply {
+            eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
+                         AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+            feedbackType = AccessibilityServiceInfo.FEEDBACK_GENERIC
+            notificationTimeout = 100
+            flags = AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or
+                    AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+        }
+
+        isRunning = true
+        log("✅ Service đã kết nối và sẵn sàng")
+
+        // Thông báo cho MainActivity
+        sendBroadcastUpdate()
+    }
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        event ?: return
+
+        val packageName = event.packageName?.toString() ?: return
+
+        // Chỉ xử lý sự kiện từ Fruit Blast
+        if (!FRUIT_BLAST_PACKAGES.contains(packageName)) return
+
+        // Kiểm tra cooldown để tránh spam click
+        val now = System.currentTimeMillis()
+        if (now - lastClickTime < MIN_CLICK_INTERVAL) return
+
+        // Lấy root node của cửa sổ hiện tại
+        val rootNode = try {
+            rootInActiveWindow
+        } catch (e: Exception) {
+            Log.w(TAG, "Không thể lấy root node: ${e.message}")
+            return
+        } ?: return
+
+        // Tìm nút đóng quảng cáo
+        val closeButton = AdDetector.findCloseButton(rootNode)
+
+        if (closeButton != null) {
+            // Thử click nút đóng
+            val clicked = performClickOnNode(closeButton)
+            if (clicked) {
+                lastClickTime = now
+                onAdSkipped(packageName, event.className?.toString())
+            }
+        }
+
+        // Giải phóng node để tránh memory leak
+        rootNode.recycle()
+    }
+
+    /**
+     * Thực hiện click lên node.
+     * Thử nhiều phương thức để tăng độ tin cậy.
+     */
+    private fun performClickOnNode(node: AccessibilityNodeInfo): Boolean {
+        // Phương thức 1: performAction trực tiếp
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            return true
+        }
+
+        // Phương thức 2: Click lên node cha nếu cha có thể click
+        val parent = node.parent
+        if (parent != null && parent.isClickable) {
+            if (parent.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+                parent.recycle()
+                return true
+            }
+            parent.recycle()
+        }
+
+        return false
+    }
+
+    /**
+     * Xử lý khi đã bỏ qua quảng cáo thành công.
+     */
+    private fun onAdSkipped(packageName: String, className: String?) {
+        val totalCount = prefs.getInt(KEY_SKIP_COUNT, 0) + 1
+        val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
+        val logLine = "[$timeStr] Đã bỏ qua QC #$totalCount"
+
+        // Lưu thống kê
+        prefs.edit()
+            .putInt(KEY_SKIP_COUNT, totalCount)
+            .putString(KEY_LAST_SKIP, timeStr)
+            .apply()
+
+        // Thêm vào log
+        appendLog(logLine)
+
+        Log.i(TAG, logLine)
+        sessionSkipCount++
+
+        // Thông báo cho MainActivity cập nhật UI
+        sendBroadcastUpdate(logLine)
+    }
+
+    /**
+     * Thêm dòng vào log lưu trong SharedPreferences.
+     * Giữ tối đa 20 dòng gần nhất.
+     */
+    private fun appendLog(line: String) {
+        val existing = prefs.getString(KEY_LOG, "") ?: ""
+        val lines = existing.split("\n").filter { it.isNotBlank() }.toMutableList()
+        lines.add(0, line) // Thêm vào đầu
+        if (lines.size > 20) lines.subList(20, lines.size).clear()
+        prefs.edit().putString(KEY_LOG, lines.joinToString("\n")).apply()
+    }
+
+    /**
+     * Gửi broadcast để cập nhật UI trong MainActivity.
+     */
+    private fun sendBroadcastUpdate(logLine: String? = null) {
+        val intent = Intent(ACTION_STATS_UPDATED).apply {
+            setPackage(packageName)
+            putExtra(EXTRA_SKIP_COUNT, prefs.getInt(KEY_SKIP_COUNT, 0))
+            putExtra(EXTRA_LAST_SKIP, prefs.getString(KEY_LAST_SKIP, "Chưa có") ?: "Chưa có")
+            if (logLine != null) putExtra(EXTRA_LOG_LINE, logLine)
+        }
+        sendBroadcast(intent)
+    }
+
+    /**
+     * Log nội bộ.
+     */
+    private fun log(message: String) {
+        Log.i(TAG, message)
+        appendLog(message)
+    }
+
+    override fun onInterrupt() {
+        Log.w(TAG, "AdSkipperService bị gián đoạn")
+        isRunning = false
+    }
+}
