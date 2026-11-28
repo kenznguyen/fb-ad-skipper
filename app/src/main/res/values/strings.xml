@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">FB Ad Skipper</string>
-    <string name="accessibility_service_label">Orb Quest &amp; Crystal Blast Ad Skipper</string>
-    <string name="accessibility_service_description">Tự động bấm banh màu, nhận thưởng và bỏ qua quảng cáo trong Orb Quest và Crystal Blast để chơi game liên tục.</string>
+    <string name="accessibility_service_label">Orb Quest, Crystal Blast &amp; Buble Crush Ad Skipper</string>
+    <string name="accessibility_service_description">Tự động bấm banh màu, nhận thưởng và bỏ qua quảng cáo trong Orb Quest, Crystal Blast và Buble Crush để chơi game liên tục.</string>
     <string name="service_active">✅ Service đang chạy</string>
     <string name="service_inactive">⚠️ Service chưa bật</string>
     <string name="btn_enable_service">Bật Accessibility Service</string>
@@ -11,5 +11,5 @@
     <string name="ads_skipped_count">Số quảng cáo đã bỏ qua: %d</string>
     <string name="last_skip_time">Lần cuối: %s</string>
     <string name="never">Chưa có</string>
-    <string name="package_not_found">Chú ý: Không tìm thấy Orb Quest hoặc Crystal Blast trên thiết bị. Hãy kiểm tra lại tên package trong cài đặt.</string>
+    <string name="package_not_found">Chú ý: Không tìm thấy Orb Quest, Crystal Blast hoặc Buble Crush trên thiết bị. Hãy kiểm tra lại tên package trong cài đặt.</string>
 </resources>

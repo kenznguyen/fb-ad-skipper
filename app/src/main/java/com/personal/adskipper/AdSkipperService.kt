@@ -52,7 +52,9 @@ class AdSkipperService : AccessibilityService() {
             // Orb Quest
             "com.omndev.mqgame.globeblast",
             // Crystal Blast
-            "com.shadowgames.dev.crystal.blast"
+            "com.shadowgames.dev.crystal.blast",
+            // Buble Crush
+            "com.bubble.crush.stick.magicgames"
         )
 
         // Broadcast action để cập nhật UI
@@ -222,10 +224,14 @@ class AdSkipperService : AccessibilityService() {
     private var ballRegion = floatArrayOf(0.26f, 0.75f, 0.60f, 0.82f)
 
     private fun updateBallRegion(pkg: String) {
-        if (pkg == "com.shadowgames.dev.crystal.blast") {
-            ballRegion = floatArrayOf(0.15f, 0.85f, 0.72f, 0.93f)
-        } else {
-            ballRegion = floatArrayOf(0.26f, 0.75f, 0.60f, 0.82f)
+        ballRegion = when (pkg) {
+            "com.shadowgames.dev.crystal.blast" ->
+                floatArrayOf(0.15f, 0.85f, 0.72f, 0.93f)
+            "com.bubble.crush.stick.magicgames" ->
+                // Khay banh Buble Crush nằm rộng và cao hơn Crystal Blast.
+                floatArrayOf(0.10f, 0.90f, 0.52f, 0.90f)
+            else ->
+                floatArrayOf(0.26f, 0.75f, 0.60f, 0.82f)
         }
     }
 
