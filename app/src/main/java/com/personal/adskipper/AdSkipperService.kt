@@ -84,6 +84,8 @@ class AdSkipperService : AccessibilityService() {
 
     // Theo dõi app foreground gần nhất để phát hiện bấm nhầm sang Play Store/web
     private var lastForegroundPackage: String? = null
+    // App được theo dõi gần nhất (FB Ad Skipper / Fruit Blast / Orb Quest)
+    private var lastTrackedApp: String? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -123,9 +125,10 @@ class AdSkipperService : AccessibilityService() {
      * tự động bấm Back để quay lại app.
      */
     private fun handleAccidentalNavigation(pkg: String) {
-        Log.i(TAG, "handleAccidentalNavigation pkg=$pkg last=$lastForegroundPackage")
+        Log.i(TAG, "handleAccidentalNavigation pkg=$pkg last=$lastForegroundPackage tracked=$lastTrackedApp")
         if (pkg == packageName) {
             lastForegroundPackage = pkg
+            lastTrackedApp = pkg
             return
         }
         // Bỏ qua system UI / bàn phím để không ghi đè app foreground gần nhất
@@ -136,17 +139,15 @@ class AdSkipperService : AccessibilityService() {
             pkg.endsWith(".inputmethod") ||
             pkg.contains("inputmethod")) return
 
-        // Quay lại app đang xem (FB Ad Skipper / Fruit Blast / Orb Quest)
-        // nếu bấm nhầm sang Ch Play / web
-        val trackedApp = lastForegroundPackage == packageName ||
-            FRUIT_BLAST_PACKAGES.contains(lastForegroundPackage)
-        if (trackedApp &&
-            (pkg in PLAY_STORE_PACKAGES || pkg in BROWSER_PACKAGES)) {
-            Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại $lastForegroundPackage")
-            lastForegroundPackage = pkg
-            handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 400)
+        if (pkg in PLAY_STORE_PACKAGES || pkg in BROWSER_PACKAGES) {
+            if (lastTrackedApp != null) {
+                Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại $lastTrackedApp")
+                handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 400)
+            }
             return
         }
+        // Cập nhật app được theo dõi gần nhất
+        lastTrackedApp = if (FRUIT_BLAST_PACKAGES.contains(pkg) || pkg == packageName) pkg else null
         lastForegroundPackage = pkg
     }
 
