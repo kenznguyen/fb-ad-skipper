@@ -711,7 +711,10 @@ class AdSkipperService : AccessibilityService() {
                 maskCount++
             }
         }
-        if (maskCount < 400) return null
+        if (maskCount < 400) {
+            Log.d(TAG, "Banh: mask quá ít ($maskCount), bỏ qua")
+            return null
+        }
 
         // Co bán kính 4 (2 lượt ngang/dọc) để giữ lõi bên trong mỗi quả banh
         val radius = 4
@@ -760,16 +763,12 @@ class AdSkipperService : AccessibilityService() {
                 var tail = 0
                 queue[tail++] = start
                 visited[start] = true
-                var sumX = 0L
-                var sumY = 0L
                 var count = 0
 
                 while (head < tail) {
                     val cur = queue[head++]
                     val cx = cur % dw
                     val cy = cur / dw
-                    sumX += cx
-                    sumY += cy
                     count++
 
                     if (cx > x0) {
@@ -792,22 +791,29 @@ class AdSkipperService : AccessibilityService() {
 
                 // Lõi banh thật thường ~90-250 px ở ảnh 270 px; nhiễu < 40
                 if (count < 40) continue
+
+                // Chọn 1 pixel ngẫu nhiên trong lõi (chắc chắn nằm trong banh,
+                // an toàn hơn tâm cụm nếu hai banh bị dính nhau).
+                val chosen = queue[(Math.random() * count).toInt()]
                 clusters.add(
                     BallCandidate(
-                        cx = (sumX / count).toInt(),
-                        cy = (sumY / count).toInt(),
+                        cx = chosen % dw,
+                        cy = chosen / dw,
                         area = count
                     )
                 )
             }
         }
 
-        if (clusters.isEmpty()) return null
+        if (clusters.isEmpty()) {
+            Log.d(TAG, "Banh: mask=$maskCount nhưng không có cụm đủ lớn")
+            return null
+        }
 
         val pick = clusters[(Math.random() * clusters.size).toInt()]
         val screenX = (pick.cx / scale).toInt().coerceIn(0, srcW - 1)
         val screenY = (pick.cy / scale).toInt().coerceIn(0, srcH - 1)
-        Log.d(TAG, "Banh: ${clusters.size} cụm, chọn cụm area=${pick.area} -> ($screenX,$screenY)")
+        Log.d(TAG, "Banh: mask=$maskCount, ${clusters.size} cụm, chọn cụm area=${pick.area} -> ($screenX,$screenY)")
         return Pair(screenX, screenY)
     }
 
