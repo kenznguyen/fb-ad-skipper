@@ -128,8 +128,13 @@ class AdSkipperService : AccessibilityService() {
             lastForegroundPackage = pkg
             return
         }
-        // Bỏ qua system UI để không ghi đè app foreground gần nhất
-        if (pkg == "com.android.systemui") return
+        // Bỏ qua system UI / bàn phím để không ghi đè app foreground gần nhất
+        if (pkg == "com.android.systemui" ||
+            pkg == "com.google.android.inputmethod.latin" ||
+            pkg == "com.miui.securityinputmethod" ||
+            pkg == "com.miui.rom.inputmethod" ||
+            pkg.endsWith(".inputmethod") ||
+            pkg.contains("inputmethod")) return
 
         if (lastForegroundPackage == packageName &&
             (pkg in PLAY_STORE_PACKAGES || pkg in BROWSER_PACKAGES)) {
