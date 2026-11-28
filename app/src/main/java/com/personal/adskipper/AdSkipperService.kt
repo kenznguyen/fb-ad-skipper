@@ -1204,6 +1204,7 @@ class AdSkipperService : AccessibilityService() {
                 val b = c and 0xFF
                 val hue = computeHue(r, g, b)
                 val bucket = (hue * 12f).toInt().coerceIn(0, 11)
+                if (!isBallHueBucket(bucket)) continue
                 hueBuckets[bucket]++
             }
         }
@@ -1233,6 +1234,7 @@ class AdSkipperService : AccessibilityService() {
                 val b = c and 0xFF
                 val hue = computeHue(r, g, b)
                 val bucket = (hue * 12f).toInt().coerceIn(0, 11)
+                if (!isBallHueBucket(bucket)) continue
                 val diff = kotlin.math.abs(bucket - dominantBucket)
                 val wrapDiff = minOf(diff, 12 - diff)
                 if (wrapDiff <= 1) {
@@ -1297,6 +1299,13 @@ class AdSkipperService : AccessibilityService() {
     /**
      * Tính hue (0..1) từ RGB.
      */
+    /**
+     * Chỉ các tông banh thật (đỏ/cam/vàng/tím/hồng) được phép.
+     * Nền xanh dương/xanh ngọc/lục của Crystal Blast & Orb Quest có saturation
+     * cao nên dễ chiếm đa số nếu không lọc — dẫn tới bấm vào chỗ trống.
+     */
+    private fun isBallHueBucket(bucket: Int): Boolean = bucket <= 2 || bucket >= 9
+
     private fun computeHue(r: Int, g: Int, b: Int): Float {
         val mx = maxOf(r, g, b)
         val mn = minOf(r, g, b)
