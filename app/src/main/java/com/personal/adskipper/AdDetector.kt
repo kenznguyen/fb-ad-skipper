@@ -27,6 +27,11 @@ object AdDetector {
         RegexOption.IGNORE_CASE
     )
 
+    private val FEEDBACK_POPUP_TEXTS = listOf(
+        "bạn thích quảng cáo này chứ", "do you like this ad",
+        "bạn có thích quảng cáo này", "like this ad"
+    )
+
     /**
      * Text chắc chắn là nút đóng/bỏ qua quảng cáo.
      * So khớp CHÍNH XÁC sau khi trim + lowercase.
@@ -45,12 +50,13 @@ object AdDetector {
      * Text chỉ coi là nút đóng khi đang ở cửa sổ quảng cáo
      * (tránh bấm nhầm "Tiếp tục" trên màn hình game).
      * Bao gồm cả các biến thể popup "giữ chừng xem quảng cáo".
+     * KHÔNG bao gồm "có"/"yes"/"ok"/"đồng ý" vì dễ khớp nhầm với
+     * popup "Bạn thích quảng cáo này chứ?" (feedback).
      */
     private val WEAK_CLOSE_TEXTS = setOf(
         "continue", "resume", "done", "no thanks", "not now", "got it", "later",
         "tiếp tục", "xem tiếp", "tiếp tục xem", "xem tiếp quảng cáo",
-        "xong", "để sau", "không phải bây giờ",
-        "yes", "có", "đồng ý", "ok"
+        "xong", "để sau", "không phải bây giờ"
     )
 
     /**
@@ -162,7 +168,10 @@ object AdDetector {
 
         // Ưu tiên nút "Tiếp tục" của popup "giữ chừng xem quảng cáo"
         // khi đang ở cửa sổ quảng cáo (để đóng popup trước).
-        if (allowWeakTexts) {
+        // NHƯNG nếu đang có popup feedback "Bạn thích quảng cáo này chứ?",
+        // KHÔNG bấm các nút weak (Có/Không/...) — chỉ bấm nút X đóng thật.
+        val hasFeedback = hasFeedbackPopup(rootNode)
+        if (allowWeakTexts && !hasFeedback) {
             for (weak in WEAK_CLOSE_TEXTS) {
                 val nodes = try {
                     rootNode.findAccessibilityNodeInfosByText(weak)
@@ -475,6 +484,19 @@ object AdDetector {
         }
         return false
     }
+    fun hasFeedbackPopup(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+        for (kw in FEEDBACK_POPUP_TEXTS) {
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(kw)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (nodes.any { it.isVisibleToUser }) return true
+        }
+        return false
+    }
+
     fun isAdWindow(packageName: String, className: String?): Boolean {
         val p = packageName.lowercase()
         if (AD_SDK_HINTS.any { p.contains(it) }) return true
