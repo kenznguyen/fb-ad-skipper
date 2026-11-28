@@ -54,7 +54,13 @@ object AdDetector {
         // Pattern chung
         "close_button", "closeButton", "btnClose",
         "skip_button", "skipButton", "btnSkip",
-        "close_ad", "skip_ad"
+        "close_ad", "skip_ad",
+        // MBridge/Mintegral (Orb Quest)
+        "mbridge_video_close", "mbridge_close",
+        // SmartDigiMkt (Fruit Blast)
+        "close_iv", "close_iv_view", "iv_close", "btn_close",
+        // ByteDance/Pangle
+        "tt_video_close", "tt_close_btn"
     )
 
     /**
@@ -268,6 +274,7 @@ object AdDetector {
             "com.bytedance.sdk.openadsdk",
             "TTRewardExpressVideoActivity",
             // MBridge/Mintegral (Orb Quest có SDK này)
+            "com.mbridge.msdk.reward.player.MBRewardVideoActivity",
             "com.mbridge.msdk",
             "mbridge",
             // Vungle (đã có class VungleActivity, bổ sung package)
