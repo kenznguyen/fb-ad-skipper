@@ -1181,8 +1181,10 @@ class AdSkipperService : AccessibilityService() {
         } catch (e: Exception) {
             null
         }
+        // Không bấm banh nếu màn hình đã chuyển thành quảng cáo trong lúc chụp ảnh.
+        val looksLikeAd = AdDetector.rootLooksLikeAd(root)
         root.recycle()
-        if (pkg == null || !FRUIT_BLAST_PACKAGES.contains(pkg)) return
+        if (pkg == null || !FRUIT_BLAST_PACKAGES.contains(pkg) || looksLikeAd) return
 
         ballTapCount++
         Log.d(TAG, "Bấm banh màu #$ballTapCount tại ($x,$y)")

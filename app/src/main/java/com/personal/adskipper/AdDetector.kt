@@ -49,6 +49,18 @@ object AdDetector {
     )
 
     /**
+     * Quảng cáo thưởng dạng TikTok creative thường render ngay trong game,
+     * không có resource-id SDK để nhận diện. Nhận diện qua text đếm ngược.
+     */
+    private val REWARD_VIDEO_TEXT_HINTS = listOf(
+        "left to be rewarded", "s left", "seconds left", "rewarded after",
+        "video rewarded", "get rewarded", "watch to earn", "được thưởng sau",
+        "nhận thưởng sau", "xem video nhận"
+    )
+
+    private val TIKTOK_CREATIVE_HINTS = listOf("tiktok", "trill", "douyin")
+
+    /**
      * Text chắc chắn là nút đóng/bỏ qua quảng cáo.
      * So khớp CHÍNH XÁC sau khi trim + lowercase.
      */
@@ -656,10 +668,14 @@ object AdDetector {
             }
 
             val text = node.text?.toString()
-            if (!text.isNullOrEmpty() && text.length <= 40 &&
-                COUNTDOWN_REGEX.containsMatchIn(text)
-            ) {
-                return true
+            if (!text.isNullOrEmpty() && text.length <= 100) {
+                val lower = text.lowercase()
+                if (COUNTDOWN_REGEX.containsMatchIn(text)) return true
+                if (REWARD_VIDEO_TEXT_HINTS.any { lower.contains(it) }) return true
+                // Logo TikTok + ngữ cảnh thưởng -> chắc chắn là quảng cáo.
+                if (TIKTOK_CREATIVE_HINTS.any { lower.contains(it) } &&
+                    (lower.contains("reward") || lower.contains("thưởng"))
+                ) return true
             }
 
             val desc = node.contentDescription?.toString()
