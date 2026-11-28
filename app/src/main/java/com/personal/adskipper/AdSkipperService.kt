@@ -609,15 +609,20 @@ class AdSkipperService : AccessibilityService() {
         if (isMutedForAd) restoreVolumeAfterAd()
         log("⚠️ $reason — mở đa nhiệm, vuốt tắt và mở lại $target")
 
-        // 1) Mở đa nhiệm. Chỉ vuốt khi recents thực sự mở thành công,
-        // nếu không thì vuốt trên Home vô tình có thể kéo trang home.
-        val recentsOpened = performGlobalAction(GLOBAL_ACTION_RECENTS)
-        if (!recentsOpened) performGlobalAction(GLOBAL_ACTION_HOME)
+        // 1) Mở đa nhiệm. Không tin vào giá trị trả về — kiểm tra cửa sổ thật.
+        val recentsRequested = performGlobalAction(GLOBAL_ACTION_RECENTS)
 
         handler.postDelayed({
             if (!isRunning) return@postDelayed
-            // 2) Vuốt tắt card đang focus trong đa nhiệm.
-            if (recentsOpened) swipeUpToDismissRecentCard()
+            // 2) Vuốt tắt card trong đa nhiệm nếu recents thật sự đang hiện.
+            val recentsVisible = isLauncherOrRecents(currentRootPackage())
+            if (recentsVisible) {
+                swipeUpToDismissRecentCard()
+                Log.d(TAG, "Đang ở đa nhiệm — đã vuốt tắt card")
+            } else {
+                Log.d(TAG, "Không thấy đa nhiệm (requested=$recentsRequested) — về Home")
+                performGlobalAction(GLOBAL_ACTION_HOME)
+            }
 
             handler.postDelayed({
                 if (!isRunning) return@postDelayed
@@ -631,30 +636,86 @@ class AdSkipperService : AccessibilityService() {
 
                 handler.postDelayed({
                     if (!isRunning) return@postDelayed
-                    try {
-                        // 4) Mở lại đúng package đã lưu từ đầu sequence.
-                        val launch = packageManager.getLaunchIntentForPackage(target)
-                        if (launch != null) {
-                            launch.addFlags(
-                                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-                            )
-                            startActivity(launch)
-                            log("🔄 Đã mở lại ${restartTargetPackage ?: target} (đúng game trước đó)")
-                        } else {
-                            log("❌ Không tìm thấy $target để mở lại")
-                        }
-                    } catch (e: Exception) {
-                        Log.w(TAG, "Khởi động lại game lỗi: ${e.message}")
-                    } finally {
-                        restartingGame = false
-                        restartTargetPackage = null
-                        lastWindowClassName = null
-                        resumeBallTapTime = System.currentTimeMillis() + nextResumeDelay()
-                        markProgress()
-                    }
+                    // 4) Mở lại đúng package, có retry nếu chưa lên foreground.
+                    launchGameWithRetry(target)
                 }, randBetween(1000, 1500))
-            }, randBetween(650, 1050))
-        }, randBetween(550, 950))
+            }, randBetween(800, 1200))
+        }, randBetween(900, 1400))
+    }
+
+    /** Package của cửa sổ đang active (để kiểm tra recents/foreground). */
+    private fun currentRootPackage(): String? {
+        val root = safeRoot() ?: return null
+        val p = try {
+            root.packageName?.toString()
+        } catch (e: Exception) {
+            null
+        }
+        root.recycle()
+        return p
+    }
+
+    private fun isLauncherOrRecents(pkg: String?): Boolean {
+        if (pkg.isNullOrEmpty()) return false
+        return pkg == "com.miui.home" ||
+            pkg == "com.android.launcher" ||
+            pkg == "com.google.android.launcher" ||
+            pkg == "com.android.launcher2" ||
+            pkg == "com.android.launcher3" ||
+            pkg == "com.android.systemui" ||
+            pkg.contains("launcher")
+    }
+
+    /** Kết thúc sequence restart, cho phép vòng lặp tiếp tục. */
+    private fun finishRestart() {
+        restartingGame = false
+        restartTargetPackage = null
+        lastWindowClassName = null
+        resumeBallTapTime = System.currentTimeMillis() + nextResumeDelay()
+        markProgress()
+    }
+
+    /**
+     * Mở lại game; nếu sau 1.2–1.8s vẫn chưa lên foreground thì quay Home và
+     * thử lại lần 2 (không dùng CLEAR_TASK ở lần 2).
+     */
+    private fun launchGameWithRetry(target: String, attempt: Int = 0) {
+        val launched = try {
+            val launch = packageManager.getLaunchIntentForPackage(target)
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (attempt == 0) launch.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                startActivity(launch)
+                log("🔄 Đã gọi mở lại $target (lần ${attempt + 1})")
+                true
+            } else {
+                log("❌ Không tìm thấy $target để mở lại")
+                false
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Khởi động lại game lỗi: ${e.message}")
+            false
+        }
+
+        if (launched && attempt < 1) {
+            handler.postDelayed({
+                if (!isRunning) {
+                    finishRestart()
+                    return@postDelayed
+                }
+                if (currentRootPackage() != target) {
+                    log("⚠️ $target chưa lên foreground — thử mở lại lần 2")
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    handler.postDelayed({
+                        if (isRunning) launchGameWithRetry(target, 1) else finishRestart()
+                    }, randBetween(600, 1000))
+                    return@postDelayed
+                }
+                finishRestart()
+            }, randBetween(1200, 1800))
+            return
+        }
+        finishRestart()
     }
 
     /** Vuốt card đang focus trong màn hình đa nhiệm lên trên để tắt nó. */
