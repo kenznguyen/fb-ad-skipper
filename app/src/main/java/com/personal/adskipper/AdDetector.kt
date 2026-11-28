@@ -54,9 +54,9 @@ object AdDetector {
      */
     private val REWARD_VIDEO_TEXT_HINTS = listOf(
         "left to be rewarded", "left to rewarded", "s to rewarded",
-        "s left", "seconds left", "rewarded after", "rewarded in",
-        "video rewarded", "get rewarded", "watch to earn", "được thưởng sau",
-        "nhận thưởng sau", "để nhận thưởng", "xem video nhận"
+        "rewarded after", "rewarded in", "video rewarded", "get rewarded",
+        "watch to earn", "được thưởng sau", "nhận thưởng sau",
+        "để nhận thưởng", "xem video nhận"
     )
 
     /** "25s left to be rewarded", "30s left to rewarded", "0:30 left", "Còn 30s..." */
@@ -420,7 +420,7 @@ object AdDetector {
                 emptyList()
             }
             val match = nodes.firstOrNull {
-                it.isVisibleToUser && isClaimText(it.text?.toString())
+                it.isVisibleToUser && it.isClickable && isClaimText(it.text?.toString())
             }
             if (match != null) return match
         }
@@ -435,7 +435,7 @@ object AdDetector {
     ): AccessibilityNodeInfo? {
         if (depth > 15) return null
 
-        if (node.isVisibleToUser &&
+        if (node.isVisibleToUser && node.isClickable &&
             (isClaimText(node.text?.toString()) || isClaimText(node.contentDescription?.toString()))
         ) {
             return node
@@ -574,22 +574,27 @@ object AdDetector {
     }
 
     /**
-     * Phát hiện popup feedback cả khi chỉ có icon (không có text dễ thấy).
-     */
-    /**
      * Hộp xác nhận "Confirm to close? / You will not be rewarded...".
      * Không được bấm "Continue" ở đây vì nó khiến quảng cáo chạy tiếp.
      */
     fun hasConfirmCloseDialog(rootNode: AccessibilityNodeInfo?): Boolean {
         if (rootNode == null) return false
-        val hints = listOf("confirm to close", "you will not be rewarded", "xác nhận đóng")
+        val hints = listOf(
+            "confirm to close", "you will not be rewarded", "lose your reward",
+            "not be rewarded", "are you sure", "close ad", "xác nhận đóng",
+            "đóng quảng cáo", "mất thưởng"
+        )
         return hints.any { hint ->
             val nodes = try {
                 rootNode.findAccessibilityNodeInfosByText(hint)
             } catch (_: Exception) {
                 emptyList()
             }
-            nodes.any { it.isVisibleToUser }
+            nodes.any { node ->
+                node.isVisibleToUser &&
+                    (normalize(node.text?.toString()).contains(hint) ||
+                        normalize(node.contentDescription?.toString()).contains(hint))
+            }
         }
     }
 
@@ -603,20 +608,7 @@ object AdDetector {
             }
             if (nodes.any { it.isVisibleToUser }) return true
         }
-        // Chỉ coi là popup feedback khi có CỤM TỪ feedback thật sự ở text/content-desc.
         // Không quét bừa resource-id/rating icon — dễ làm ads không đóng được.
-        for (kw in FEEDBACK_POPUP_TEXTS) {
-            val nodes = try {
-                rootNode.findAccessibilityNodeInfosByText(kw)
-            } catch (_: Exception) {
-                emptyList()
-            }
-            if (nodes.any { node ->
-                    node.isVisibleToUser &&
-                    normalize(node.contentDescription?.toString()).contains(kw)
-                }
-            ) return true
-        }
         return false
     }
 
@@ -674,6 +666,8 @@ object AdDetector {
     private fun matchesRewardCountdown(raw: String?): Boolean {
         if (raw.isNullOrEmpty() || raw.length > 120) return false
         val s = raw.lowercase()
+        // Bắt buộc có ngữ cảnh thưởng — tránh nhầm "5s left" của nút Skip.
+        if (!(s.contains("reward") || s.contains("thưởng") || s.contains("để nhận"))) return false
         return REWARD_LEFT_REGEX.containsMatchIn(s) ||
             REWARD_VIDEO_TEXT_HINTS.any { s.contains(it) }
     }
@@ -682,6 +676,7 @@ object AdDetector {
     private fun parseRewardSeconds(raw: String?): Long? {
         if (raw.isNullOrEmpty() || raw.length > 120) return null
         val s = raw.lowercase()
+        if (!(s.contains("reward") || s.contains("thưởng") || s.contains("để nhận"))) return null
         val candidates = mutableListOf<Long>()
         REWARD_SECONDS_LEFT_REGEX.findAll(s).forEach { candidates.add(it.groupValues[1].toLongOrNull() ?: 0) }
         REWARD_LEFT_SECONDS_REGEX.findAll(s).forEach { candidates.add(it.groupValues[1].toLongOrNull() ?: 0) }

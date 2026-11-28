@@ -206,7 +206,7 @@ class MainActivity : AppCompatActivity() {
         val current = binding.tvLog.text.toString()
         val newText = if (current == "(chưa có hoạt động)") line
                       else "$line\n$current"
-        binding.tvLog.text = newText
+        binding.tvLog.text = newText.lineSequence().take(20).joinToString("\n")
     }
 
     /**
