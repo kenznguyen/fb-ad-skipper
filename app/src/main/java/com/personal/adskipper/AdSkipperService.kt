@@ -656,10 +656,10 @@ class AdSkipperService : AccessibilityService() {
             val w = dm.widthPixels
             val h = dm.heightPixels
             if (w <= 0 || h <= 0) return
-            val startX = w * (0.48f + Math.random() * 0.04f)
-            val endX = startX + w * (0.01f + Math.random() * 0.02f)
-            val startY = h * (0.70f + Math.random() * 0.04f)
-            val endY = h * (0.20f + Math.random() * 0.04f)
+            val startX = (w * (0.48 + Math.random() * 0.04)).toFloat()
+            val endX = startX + (w * (0.01 + Math.random() * 0.02)).toFloat()
+            val startY = (h * (0.70 + Math.random() * 0.04)).toFloat()
+            val endY = (h * (0.20 + Math.random() * 0.04)).toFloat()
             val path = Path().apply {
                 moveTo(startX, startY)
                 lineTo(endX, endY)
