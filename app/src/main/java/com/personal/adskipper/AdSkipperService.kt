@@ -1217,7 +1217,13 @@ class AdSkipperService : AccessibilityService() {
                 dominantBucket = i
             }
         }
-        if (dominantCount < ballCount * 0.15) {
+        // So tỷ lệ trong TỔNG màu banh hợp lệ, không phải trong mask có cả nền xanh.
+        val allowedCount = hueBuckets.sum()
+        if (allowedCount < 200) {
+            Log.d(TAG, "Banh: màu banh hợp lệ quá ít ($allowedCount), bỏ qua")
+            return null
+        }
+        if (dominantCount < allowedCount * 0.15) {
             Log.d(TAG, "Banh: không có tông màu chiếm đa số, bỏ qua")
             return null
         }
