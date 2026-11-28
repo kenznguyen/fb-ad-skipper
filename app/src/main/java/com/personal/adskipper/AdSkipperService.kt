@@ -964,7 +964,13 @@ class AdSkipperService : AccessibilityService() {
             // Jitter nhỏ để mô phỏng thao tác người dùng (Klick'r-style)
             val jx = (Math.random() * 6 - 3).toInt()
             val jy = (Math.random() * 6 - 3).toInt()
-            val path = Path().apply { moveTo((x + jx).toFloat(), (y + jy).toFloat()) }
+            val dm = resources.displayMetrics
+            val maxX = (dm.widthPixels - 1).coerceAtLeast(0)
+            val maxY = (dm.heightPixels - 1).coerceAtLeast(0)
+            // Path bounds không được âm — clamp sau khi thêm jitter.
+            val tx = (x + jx).coerceIn(0, maxX)
+            val ty = (y + jy).coerceIn(0, maxY)
+            val path = Path().apply { moveTo(tx.toFloat(), ty.toFloat()) }
             val stroke = GestureDescription.StrokeDescription(path, 0, 60)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             dispatchGesture(gesture, null, null)
