@@ -182,6 +182,12 @@ class AdSkipperService : AccessibilityService() {
     private var lastAdStartTime = 0L
     private var nextForcedRestartAllowedAt = 0L
 
+    // Quảng cáo thưởng dạng "25s left to rewarded": đợi đúng số giây đó.
+    private var rewardWaitSeconds = 0L
+    private var rewardWaitUntil = 0L
+
+    private fun nextRewardBuffer() = randBetween(800, 2500)
+
     // Tránh chụp màn hình chồng chéo
     @Volatile
     private var screenshotInFlight = false
@@ -598,6 +604,8 @@ class AdSkipperService : AccessibilityService() {
         screenshotInFlight = false
         screenshotGeneration++
         lastAdStartTime = 0L
+        rewardWaitSeconds = 0L
+        rewardWaitUntil = 0L
         if (isMutedForAd) restoreVolumeAfterAd()
         log("⚠️ $reason — mở đa nhiệm, vuốt tắt và mở lại $target")
 
@@ -734,9 +742,22 @@ class AdSkipperService : AccessibilityService() {
                     Log.d(TAG, "Nhận diện QC thưởng dạng 'left to rewarded'")
                 }
             }
+            // Trích "25s left to rewarded" -> phải đợi đúng 25 giây (thêm buffer nhỏ).
+            if (rewardWaitSeconds <= 0) {
+                val secs = AdDetector.extractRewardCountdownSeconds(root)
+                if (secs != null && secs > 0) {
+                    rewardWaitSeconds = secs
+                    rewardWaitUntil = now + secs * 1000 + nextRewardBuffer()
+                    val untilStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
+                        .format(Date(rewardWaitUntil))
+                    log("QC thưởng còn ${secs}s — đợi đến $untilStr")
+                }
+            }
         } else {
             if (isMutedForAd) restoreVolumeAfterAd()
             lastAdStartTime = 0L
+            rewardWaitSeconds = 0L
+            rewardWaitUntil = 0L
             confirmAdSkipped(now)
         }
 
@@ -798,6 +819,23 @@ class AdSkipperService : AccessibilityService() {
         // 3) Vẫn đang trong quảng cáo (đếm ngược/playable) -> xử lý đặc biệt
         if (adWindow) {
             onGameBoard = false
+
+            // QC thưởng "25s left to rewarded": chờ đúng số giây đó trước khi
+            // coi là kẹt. Nếu hết giờ mà vẫn không về game thì khởi động lại.
+            if (rewardWaitSeconds > 0 && now < rewardWaitUntil) {
+                return
+            }
+            if (rewardWaitSeconds > 0 && now >= rewardWaitUntil &&
+                now >= nextForcedRestartAllowedAt && !restartingGame
+            ) {
+                val waited = rewardWaitSeconds
+                rewardWaitSeconds = 0L
+                rewardWaitUntil = 0L
+                nextForcedRestartAllowedAt = now + nextForcedRestartGap()
+                restartTrackedGame(pkg, "QC thưởng ${waited}s không kết thúc")
+                return
+            }
+
             // Quảng cáo dạng "1/3" (playable, không có nút đóng): tắt app + mở lại
             if (AdDetector.isPlayableAd(root) &&
                 lastAdStartTime > 0 &&

@@ -70,6 +70,23 @@ object AdDetector {
 
     private val TIKTOK_CREATIVE_HINTS = listOf("tiktok", "trill", "douyin")
 
+    private val REWARD_SECONDS_LEFT_REGEX = Regex(
+        "(\\d{1,3})\\s*(?:s|sec|secs|seconds|giây)\\s*left",
+        RegexOption.IGNORE_CASE
+    )
+    private val REWARD_LEFT_SECONDS_REGEX = Regex(
+        "left\\s*:?\\s*(\\d{1,3})\\s*(?:s|sec|secs|seconds|giây)",
+        RegexOption.IGNORE_CASE
+    )
+    private val REWARD_MMSS_LEFT_REGEX = Regex(
+        "(\\d{1,2})\\s*:\\s*(\\d{2})\\s*left",
+        RegexOption.IGNORE_CASE
+    )
+    private val REWARD_VI_SECONDS_REGEX = Regex(
+        "còn\\s+(\\d{1,3})\\s*(?:s|giây)\\s+để\\s+nhận",
+        RegexOption.IGNORE_CASE
+    )
+
     /**
      * Text chắc chắn là nút đóng/bỏ qua quảng cáo.
      * So khớp CHÍNH XÁC sau khi trim + lowercase.
@@ -638,6 +655,44 @@ object AdDetector {
         val s = raw.lowercase()
         return REWARD_LEFT_REGEX.containsMatchIn(s) ||
             REWARD_VIDEO_TEXT_HINTS.any { s.contains(it) }
+    }
+
+    /** Trích số giây từ "25s left to be rewarded", "left: 30s", "0:45 left"... */
+    private fun parseRewardSeconds(raw: String?): Long? {
+        if (raw.isNullOrEmpty() || raw.length > 120) return null
+        val s = raw.lowercase()
+        val candidates = mutableListOf<Long>()
+        REWARD_SECONDS_LEFT_REGEX.findAll(s).forEach { candidates.add(it.groupValues[1].toLongOrNull() ?: 0) }
+        REWARD_LEFT_SECONDS_REGEX.findAll(s).forEach { candidates.add(it.groupValues[1].toLongOrNull() ?: 0) }
+        REWARD_MMSS_LEFT_REGEX.findAll(s).forEach {
+            val m = it.groupValues[1].toLongOrNull() ?: 0
+            val sec = it.groupValues[2].toLongOrNull() ?: 0
+            candidates.add(m * 60 + sec)
+        }
+        REWARD_VI_SECONDS_REGEX.findAll(s).forEach { candidates.add(it.groupValues[1].toLongOrNull() ?: 0) }
+        return candidates.filter { it in 1..600 }.maxOrNull()
+    }
+
+    /**
+     * Lấy số giây còn lại lớn nhất tìm được trong cây node (đếm ngược quảng cáo thưởng).
+     * @return số giây, hoặc null nếu không thấy.
+     */
+    fun extractRewardCountdownSeconds(rootNode: AccessibilityNodeInfo?): Long? {
+        if (rootNode == null) return null
+        var best = -1L
+        var budget = 300
+        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
+            if (node == null || depth > 20 || budget <= 0) return
+            budget--
+            val found = listOf(
+                parseRewardSeconds(node.text?.toString()),
+                parseRewardSeconds(node.contentDescription?.toString())
+            ).filterNotNull().maxOrNull()
+            if (found != null && found > best) best = found
+            for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
+        }
+        visit(rootNode, 0)
+        return if (best > 0) best else null
     }
 
     /** Kiểm tra toàn cây xem có đồng hồ "left to rewarded" không. */
