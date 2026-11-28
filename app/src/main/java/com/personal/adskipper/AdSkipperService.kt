@@ -78,7 +78,7 @@ class AdSkipperService : AccessibilityService() {
 
     // Cơ chế bấm vào các quả banh ngẫu nhiên cho đến khi popup nhận thưởng hiện lên
     private var lastBallTapTime = 0L
-    private val MIN_BALL_TAP_INTERVAL = 2000L
+    private val MIN_BALL_TAP_INTERVAL = 3000L
     private var ballTapCount = 0
 
     // Đếm số lần đã bỏ qua quảng cáo trong session này
@@ -232,10 +232,11 @@ class AdSkipperService : AccessibilityService() {
         // Vùng bàn chơi thực tế (dựa trên phân tích ảnh chụp màn hình):
         // x: 0.25w..0.90w, y: 0.46h..0.65h
         // Chỉ bấm vào trung tâm bàn chơi (tránh các nút cửa hàng/UI ở hai bên và trên/dưới)
-        val xMin = (w * 0.37).toInt()
-        val xMax = (w * 0.63).toInt()
-        val yMin = (h * 0.50).toInt()
-        val yMax = (h * 0.62).toInt()
+        // Chỉ bấm vào rất trung tâm bàn chơi để tránh các nút cửa hàng/UI
+        val xMin = (w * 0.45).toInt()
+        val xMax = (w * 0.55).toInt()
+        val yMin = (h * 0.52).toInt()
+        val yMax = (h * 0.60).toInt()
         if (xMax <= xMin || yMax <= yMin) return
 
         val x = xMin + (Math.random() * (xMax - xMin)).toInt()
