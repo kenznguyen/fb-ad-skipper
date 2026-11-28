@@ -72,6 +72,15 @@ class AdSkipperService : AccessibilityService() {
             "com.duckduckgo.mobile.android",
             "org.torproject.torbrowser"
         )
+
+        // Hộp thoại hệ thống hỏi "Cho phép ... mở TikTok/Ch Play?" do game/ad bật lên.
+        // Tự bấm Từ chối để không bị đưa sang app khác.
+        val SYSTEM_DIALOG_PACKAGES = setOf(
+            "com.miui.securitycenter",
+            "com.lbe.security.miui",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller"
+        )
     }
 
     private lateinit var prefs: SharedPreferences
@@ -169,6 +178,22 @@ class AdSkipperService : AccessibilityService() {
         event ?: return
 
         val packageName = event.packageName?.toString() ?: return
+
+        // Hộp thoại hệ thống "Cho phép ... mở TikTok/Ch Play?": tự bấm Từ chối
+        // để quảng cáo không đưa người dùng sang app khác.
+        if (SYSTEM_DIALOG_PACKAGES.contains(packageName)) {
+            val dialogRoot = try {
+                rootInActiveWindow
+            } catch (e: Exception) {
+                null
+            }
+            if (dialogRoot != null) {
+                val handled = handleOpenAppDialog(dialogRoot)
+                dialogRoot.recycle()
+                if (handled) return
+            }
+            return
+        }
 
         // Cơ chế quay lại app khi bấm nhầm sang Ch Play / web
         handleAccidentalNavigation(packageName)
@@ -493,6 +518,38 @@ class AdSkipperService : AccessibilityService() {
                 Log.w(TAG, "Bấm banh bị huỷ")
             }
         }, null)
+    }
+
+    /**
+     * Xử lý hộp thoại hệ thống kiểu "Allow <app> to open TikTok?".
+     * Nếu đúng là hộp thoại mở app khác, bấm nút Từ chối/Deny.
+     *
+     * @return true nếu đã bấm được nút Từ chối
+     */
+    private fun handleOpenAppDialog(root: AccessibilityNodeInfo): Boolean {
+        // Chỉ xử lý khi hộp thoại có nội dung "open"/"mở"
+        val hasOpenIntent =
+            root.findAccessibilityNodeInfosByText("open").isNotEmpty() ||
+            root.findAccessibilityNodeInfosByText("mở").isNotEmpty()
+        if (!hasOpenIntent) return false
+
+        // Tìm nút Từ chối/Deny (so khớp chính xác để tránh nhầm)
+        val denyTexts = listOf("deny", "từ chối", "cancel", "hủy")
+        for (text in denyTexts) {
+            val nodes = root.findAccessibilityNodeInfosByText(text)
+            for (node in nodes) {
+                val label = node.text?.toString()?.trim()?.lowercase() ?: ""
+                if (label == text) {
+                    val clicked = performClickOnNode(node)
+                    if (clicked) {
+                        lastClickTime = System.currentTimeMillis()
+                        log("Đã bấm Từ chối hộp thoại mở app khác")
+                        return true
+                    }
+                }
+            }
+        }
+        return false
     }
 
     /**
