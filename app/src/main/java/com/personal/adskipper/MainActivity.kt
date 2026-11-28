@@ -7,6 +7,7 @@ import android.content.IntentFilter
 import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
+import android.view.View
 import android.widget.CompoundButton
 import androidx.appcompat.widget.SwitchCompat
 import android.widget.Toast
