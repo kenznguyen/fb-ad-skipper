@@ -441,7 +441,7 @@ object AdDetector {
                 val w = r.width()
                 val h = r.height()
                 val bigEnough = if (rootArea > 0) {
-                    w.toLong() * h >= rootArea * 0.30L ||
+                    w.toLong() * h >= (rootArea * 0.30).toLong() ||
                     (w >= rootW * 0.5f && h >= rootH * 0.30f)
                 } else {
                     true
