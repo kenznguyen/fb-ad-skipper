@@ -34,7 +34,9 @@ class AdSkipperService : AccessibilityService() {
             "com.playflock.fruitblastpop",
             "com.bigfishgames.fruitblastpopgoogleF2P",
             // Fruit Blast trên máy này (đã chẩn đoán qua wireless debugging)
-            "com.funnyvideo.cgame.fruitblast"
+            "com.funnyvideo.cgame.fruitblast",
+            // Orb Quest (đã cài trên máy này)
+            "com.omndev.mqgame.globeblast"
         )
 
         // Broadcast action để cập nhật UI
