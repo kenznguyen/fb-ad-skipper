@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Cho phép kill process nền để khởi động lại game khi bị kẹt -->
+    <uses-permission android:name="android.permission.KILL_BACKGROUND_PROCESSES" />
+
     <!-- Quyền truy vấn package Fruit Blast -->
     <queries>
         <package android:name="com.bigfish.fruitblast" />

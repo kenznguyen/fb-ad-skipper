@@ -5,6 +5,8 @@ import android.accessibilityservice.AccessibilityService.ScreenshotResult
 import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
@@ -103,6 +105,13 @@ class AdSkipperService : AccessibilityService() {
     // Tránh chụp màn hình chồng chéo
     private var screenshotInFlight = false
 
+    // Watchdog: nếu quá 2 phút không có tiến triển (không tắt được quảng cáo,
+    // không nhận được thưởng, không bấm được banh...) thì khởi động lại game.
+    private var lastProgressTime = 0L
+    private var restartingGame = false
+    private val STUCK_TIMEOUT_MS = 2 * 60 * 1000L
+    private val WATCHDOG_INTERVAL_MS = 15 * 1000L
+
     // Đếm số lần đã bỏ qua quảng cáo trong session này
     private var sessionSkipCount = 0
 
@@ -111,15 +120,31 @@ class AdSkipperService : AccessibilityService() {
     // App được theo dõi gần nhất (FB Ad Skipper / Fruit Blast / Orb Quest)
     private var lastTrackedApp: String? = null
 
+    // Watchdog định kỳ kiểm tra tiến triển
+    private val watchdogRunnable = object : Runnable {
+        override fun run() {
+            val now = System.currentTimeMillis()
+            val tracked = lastTrackedApp
+            if (!restartingGame && tracked != null &&
+                FRUIT_BLAST_PACKAGES.contains(tracked) &&
+                lastProgressTime > 0 && now - lastProgressTime > STUCK_TIMEOUT_MS) {
+                restartTrackedGame(tracked, "Quá 2 phút không có tiến triển")
+            }
+            handler.postDelayed(this, WATCHDOG_INTERVAL_MS)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         isRunning = true
+        lastProgressTime = System.currentTimeMillis()
         Log.i(TAG, "AdSkipperService đã khởi động")
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        handler.removeCallbacks(watchdogRunnable)
         isRunning = false
         Log.i(TAG, "AdSkipperService đã dừng")
     }
@@ -138,10 +163,62 @@ class AdSkipperService : AccessibilityService() {
         }
 
         isRunning = true
+        lastProgressTime = System.currentTimeMillis()
+        handler.removeCallbacks(watchdogRunnable)
+        handler.postDelayed(watchdogRunnable, WATCHDOG_INTERVAL_MS)
         log("✅ Service đã kết nối và sẵn sàng")
 
         // Thông báo cho MainActivity
         sendBroadcastUpdate()
+    }
+
+    /**
+     * Đánh dấu có tiến triển (bấm banh, nhận thưởng, tắt quảng cáo...).
+     * Watchdog dùng mốc này để phát hiện bị kẹt quá 2 phút.
+     */
+    private fun markProgress() {
+        lastProgressTime = System.currentTimeMillis()
+    }
+
+    /**
+     * Khởi động lại game khi bị kẹt: về Home, kill process nền rồi mở lại app.
+     */
+    private fun restartTrackedGame(pkg: String, reason: String) {
+        if (restartingGame) return
+        restartingGame = true
+        markProgress()
+        log("⚠️ $reason — khởi động lại $pkg")
+
+        performGlobalAction(GLOBAL_ACTION_HOME)
+
+        handler.postDelayed({
+            try {
+                val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+                am.killBackgroundProcesses(pkg)
+            } catch (e: Exception) {
+                Log.w(TAG, "killBackgroundProcesses lỗi: ${e.message}")
+            }
+
+            handler.postDelayed({
+                try {
+                    val launch = packageManager.getLaunchIntentForPackage(pkg)
+                    if (launch != null) {
+                        launch.addFlags(
+                            Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        )
+                        startActivity(launch)
+                        log("🔄 Đã khởi động lại $pkg")
+                    } else {
+                        log("❌ Không tìm thấy app $pkg để khởi động lại")
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "Khởi động lại game lỗi: ${e.message}")
+                } finally {
+                    restartingGame = false
+                    markProgress()
+                }
+            }, 1200)
+        }, 800)
     }
 
     /**
@@ -170,7 +247,14 @@ class AdSkipperService : AccessibilityService() {
             return
         }
         // Cập nhật app được theo dõi gần nhất
-        lastTrackedApp = if (FRUIT_BLAST_PACKAGES.contains(pkg) || pkg == packageName) pkg else null
+        val newTracked = if (FRUIT_BLAST_PACKAGES.contains(pkg) || pkg == packageName) pkg else null
+        // Khi quay lại game từ app khác, reset mốc tiến triển để watchdog
+        // không khởi động lại oan.
+        if (newTracked != null && FRUIT_BLAST_PACKAGES.contains(newTracked) &&
+            newTracked != lastTrackedApp) {
+            markProgress()
+        }
+        lastTrackedApp = newTracked
         lastForegroundPackage = pkg
     }
 
@@ -221,6 +305,7 @@ class AdSkipperService : AccessibilityService() {
                 val clicked = performClickOnNode(claimButton)
                 if (clicked) {
                     lastClickTime = now
+                    markProgress()
                     // Chờ animation nhận thưởng kết thúc và về màn hình chính
                     resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
                     Log.i(TAG, "Đã bấm Nhận nhận thưởng (không bấm tắt popup)")
@@ -241,6 +326,7 @@ class AdSkipperService : AccessibilityService() {
             val clicked = performClickOnNode(closeButton)
             if (clicked) {
                 lastClickTime = now
+                markProgress()
                 // Chờ quảng cáo đóng hẳn rồi mới tiếp tục bấm bóng
                 resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
                 onAdSkipped(packageName, event.className?.toString())
@@ -505,6 +591,7 @@ class AdSkipperService : AccessibilityService() {
      */
     private fun tapAt(x: Int, y: Int) {
         ballTapCount++
+        markProgress()
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val stroke = GestureDescription.StrokeDescription(path, 0, 50)
         val gesture = GestureDescription.Builder().addStroke(stroke).build()
@@ -543,6 +630,7 @@ class AdSkipperService : AccessibilityService() {
                     val clicked = performClickOnNode(node)
                     if (clicked) {
                         lastClickTime = System.currentTimeMillis()
+                        markProgress()
                         log("Đã bấm Từ chối hộp thoại mở app khác")
                         return true
                     }
