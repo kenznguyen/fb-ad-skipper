@@ -3,6 +3,7 @@ package com.personal.adskipper
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.content.IntentFilter
 import android.os.Bundle
 import android.provider.Settings
@@ -11,9 +12,6 @@ import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.personal.adskipper.databinding.ActivityMainBinding
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 /**
  * MainActivity: Màn hình chính của ứng dụng.
@@ -65,7 +63,13 @@ class MainActivity : AppCompatActivity() {
 
         // Đăng ký receiver nhận cập nhật từ service
         val filter = IntentFilter(AdSkipperService.ACTION_STATS_UPDATED)
-        registerReceiver(statsReceiver, filter, RECEIVER_NOT_EXPORTED)
+        // RECEIVER_NOT_EXPORTED chỉ có từ API 33; minSdk là 26.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(statsReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(statsReceiver, filter)
+        }
     }
 
     override fun onPause() {
@@ -154,6 +158,7 @@ class MainActivity : AppCompatActivity() {
             binding.tvServiceStatus.setTextColor(getColor(R.color.red_inactive))
             binding.btnEnableService.text = "Bật Accessibility Service"
             binding.btnEnableService.isEnabled = true
+            binding.btnRefresh.visibility = View.GONE
         }
         updateToggleState()
     }

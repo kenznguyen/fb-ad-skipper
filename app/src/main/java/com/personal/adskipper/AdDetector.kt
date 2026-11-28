@@ -42,6 +42,12 @@ object AdDetector {
         "bạn thích", "do you like", "what do you think", "tell us"
     )
 
+    /** Icon AdChoices/"i" ở góc trên không phải nút X đóng quảng cáo. */
+    private val ADCHOICES_NODE_HINTS = listOf(
+        "adchoices", "ad choices", "about this ad", "why this ad",
+        "privacy", "advertisement info", "ad info", "thông tin quảng cáo"
+    )
+
     /**
      * Text chắc chắn là nút đóng/bỏ qua quảng cáo.
      * So khớp CHÍNH XÁC sau khi trim + lowercase.
@@ -189,7 +195,7 @@ object AdDetector {
                     emptyList()
                 }
                 val match = nodes.firstOrNull { node ->
-                    if (!node.isVisibleToUser) return@firstOrNull false
+                    if (!node.isVisibleToUser || isNonCloseNode(node)) return@firstOrNull false
                     val t = normalize(node.text?.toString())
                     val d = normalize(node.contentDescription?.toString())
                     // So khớp chính xác hoặc bắt đầu bằng weak (để bắt "Tiếp tục xem...")
@@ -208,7 +214,7 @@ object AdDetector {
             } catch (_: Exception) {
                 emptyList()
             }
-            val match = nodes.firstOrNull { it.isVisibleToUser && !isFeedbackNode(it) }
+            val match = nodes.firstOrNull { it.isVisibleToUser && !isNonCloseNode(it) }
             if (match != null) return match
         }
 
@@ -220,7 +226,7 @@ object AdDetector {
                 emptyList()
             }
             val match = nodes.firstOrNull {
-                it.isVisibleToUser && !isFeedbackNode(it) && normalize(it.text?.toString()) == text
+                it.isVisibleToUser && !isNonCloseNode(it) && normalize(it.text?.toString()) == text
             }
             if (match != null) return match
         }
@@ -277,8 +283,8 @@ object AdDetector {
         rootRect: Rect
     ): Boolean {
         if (!node.isClickable || !node.isVisibleToUser) return false
-        // Biểu tượng feedback không phải nút đóng, dù có id dạng close_iv hay nằm ở góc.
-        if (isFeedbackNode(node)) return false
+        // Feedback / AdChoices không phải nút đóng, dù có id dạng close_iv hay nằm ở góc.
+        if (isNonCloseNode(node)) return false
 
         val text = normalize(node.text?.toString())
         if (text.isNotEmpty()) {
@@ -325,7 +331,7 @@ object AdDetector {
     private fun idLooksLikeClose(viewIdRaw: String?): Boolean {
         val viewId = viewIdRaw?.lowercase() ?: return false
         if (viewId.isEmpty()) return false
-        if (FEEDBACK_NODE_HINTS.any { viewId.contains(it) }) return false
+        if ((FEEDBACK_NODE_HINTS + ADCHOICES_NODE_HINTS).any { viewId.contains(it) }) return false
 
         if (CLOSE_BUTTON_RESOURCE_IDS.any { viewId.endsWith(it) }) return true
 
@@ -511,6 +517,19 @@ object AdDetector {
         }
     }
 
+    /** Feedback + AdChoices + icon info: đều KHÔNG phải nút đóng. */
+    private fun isNonCloseNode(node: AccessibilityNodeInfo): Boolean {
+        if (isFeedbackNode(node)) return true
+        val text = normalize(node.text?.toString())
+        val desc = normalize(node.contentDescription?.toString())
+        val id = normalize(node.viewIdResourceName)
+        return ADCHOICES_NODE_HINTS.any { hint ->
+            (text.isNotEmpty() && text.contains(hint)) ||
+            (desc.isNotEmpty() && desc.contains(hint)) ||
+            (id.isNotEmpty() && id.contains(hint))
+        }
+    }
+
     /**
      * Phát hiện popup feedback cả khi chỉ có icon (không có text dễ thấy).
      */
@@ -524,18 +543,21 @@ object AdDetector {
             }
             if (nodes.any { it.isVisibleToUser }) return true
         }
-        // Quét sâu theo content-desc / resource-id để bắt icon feedback.
-        var budget = 300
-        fun visit(node: AccessibilityNodeInfo?, depth: Int): Boolean {
-            if (node == null || depth > 20 || budget <= 0) return false
-            budget--
-            if (node.isVisibleToUser && isFeedbackNode(node)) return true
-            for (i in 0 until node.childCount) {
-                if (visit(node.getChild(i), depth + 1)) return true
+        // Chỉ coi là popup feedback khi có CỤM TỪ feedback thật sự ở text/content-desc.
+        // Không quét bừa resource-id/rating icon — dễ làm ads không đóng được.
+        for (kw in FEEDBACK_POPUP_TEXTS) {
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(kw)
+            } catch (_: Exception) {
+                emptyList()
             }
-            return false
+            if (nodes.any { node ->
+                    node.isVisibleToUser &&
+                    normalize(node.contentDescription?.toString()).contains(kw)
+                }
+            ) return true
         }
-        return visit(rootNode, 0)
+        return false
     }
 
     /**
@@ -556,7 +578,8 @@ object AdDetector {
         fun visit(node: AccessibilityNodeInfo?, depth: Int) {
             if (node == null || depth > 20 || budget <= 0) return
             budget--
-            if (node.isClickable && node.isVisibleToUser && !isFeedbackNode(node)) {
+            if (result[0] != null) return
+            if (node.isClickable && node.isVisibleToUser && !isNonCloseNode(node)) {
                 val r = Rect()
                 node.getBoundsInScreen(r)
                 val w = r.width()

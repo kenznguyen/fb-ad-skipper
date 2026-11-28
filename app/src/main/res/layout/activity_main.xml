@@ -17,7 +17,7 @@
             android:layout_height="wrap_content"
             android:gravity="center"
             android:padding="16dp"
-            android:text="🔮 Orb Quest\nAd Skipper"
+            android:text="🔮 Orb Quest &amp;\nCrystal Blast Ad Skipper"
             android:textColor="#FFFFFFFF"
             android:textSize="28sp"
             android:textStyle="bold" />
@@ -67,6 +67,7 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
                     android:text="Làm mới trạng thái"
+                    android:visibility="gone"
                     style="@style/Widget.MaterialComponents.Button.OutlinedButton"
                     app:strokeColor="#FF6200EE" />
 
@@ -164,7 +165,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="1. Nhấn &quot;Bật Accessibility Service&quot;\n2. Tìm &quot;FB Ad Skipper&quot; trong danh sách\n3. Bật service và xác nhận quyền\n4. Quay lại app — service sẽ tự\n    động chạy khi bạn mở Orb Quest\n5. Mở Orb Quest và chơi bình thường"
+                    android:text="1. Nhấn &quot;Bật Accessibility Service&quot;\n2. Tìm &quot;FB Ad Skipper&quot; trong danh sách\n3. Bật service và xác nhận quyền\n4. Quay lại app — service chạy khi mở Orb Quest hoặc Crystal Blast\n5. Chơi bình thường, service tự bấm banh và đóng QC"
                     android:textColor="#FFCCCCCC"
                     android:textSize="14sp"
                     android:lineSpacingExtra="4dp" />

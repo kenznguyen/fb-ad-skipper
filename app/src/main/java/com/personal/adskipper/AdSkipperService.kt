@@ -98,6 +98,16 @@ class AdSkipperService : AccessibilityService() {
             "com.ss.android.ugc.aweme.lite"
         )
 
+        // Các app ngoài khác trong EXTERNAL_APP_HINTS — cũng tự quay lại game.
+        val OTHER_EXTERNAL_PACKAGES = setOf(
+            "com.facebook.katana",
+            "com.facebook.lite",
+            "com.instagram.android",
+            "com.google.android.youtube",
+            "com.google.android.apps.youtube.music",
+            "com.zing.zalo"
+        )
+
         // Tên app ngoài thường xuất hiện trong hộp thoại "Cho phép mở ...?".
         // Chỉ bấm Từ chối khi hộp thoại nhắc đúng các app này, tránh nhầm
         // popup trong game có chữ "mở" + "cho phép".
@@ -160,6 +170,11 @@ class AdSkipperService : AccessibilityService() {
     @Volatile
     private var screenshotStartTime = 0L
 
+    // Token để bỏ kết quả chụp ảnh cũ (khi đã đổi game/restart trong lúc phân tích).
+    @Volatile
+    private var screenshotGeneration = 0L
+    private val MAX_TAP_AGE_MS = 1200L
+
     // Nhịp xử lý: ngoài sự kiện accessibility còn có tick định kỳ,
     // vì màn hình game có thể đứng yên (không phát sinh event) nhưng vẫn cần bấm banh.
     private var lastProcessTime = 0L
@@ -190,10 +205,12 @@ class AdSkipperService : AccessibilityService() {
     private var restartTargetPackage: String? = null
     private val STUCK_TIMEOUT_MS = 2 * 60 * 1000L
 
-    // Đếm số lần đã bỏ qua quảng cáo trong session này
-    private var sessionSkipCount = 0
-    // Tránh tăng bộ đếm liên tục khi nút X tồn tại nhưng chưa đóng được quảng cáo
-    private var lastSkipCountTime = 0L
+    // Chỉ tăng bộ đếm khi quảng cáo thực sự biến mất sau lần bấm đóng.
+    private var pendingAdCloseTime = 0L
+    private var pendingAdPackage: String? = null
+    private var pendingAdClass: String? = null
+    private val AD_CLOSE_CONFIRM_DELAY_MS = 1500L
+    private val AD_CLOSE_CONFIRM_TIMEOUT_MS = 15_000L
 
     private var lastOpenDialogDenyTime = 0L
     private val OPEN_DIALOG_DENY_COOLDOWN_MS = 3000L
@@ -241,7 +258,9 @@ class AdSkipperService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
-        handler.removeCallbacks(tickRunnable)
+        isRunning = false
+        screenshotGeneration++
+        handler.removeCallbacksAndMessages(null)
         if (isMutedForAd) restoreVolumeAfterAd()
         try {
             analysisExecutor.shutdownNow()
@@ -305,11 +324,18 @@ class AdSkipperService : AccessibilityService() {
         if (!isServiceEnabled()) return
         val now = System.currentTimeMillis()
 
+        // Nếu đã bấm đóng QC nhưng không thấy màn hình game trở lại trong 15s,
+        // vẫn ghi nhận để không mất thống kê.
+        if (pendingAdCloseTime > 0 && now - pendingAdCloseTime >= AD_CLOSE_CONFIRM_TIMEOUT_MS) {
+            confirmAdSkipped(now)
+        }
+
         // Tự giải phóng cờ chụp ảnh nếu callback không bao giờ trả về
         if (screenshotInFlight && screenshotStartTime > 0 &&
             now - screenshotStartTime > 8000
         ) {
             screenshotInFlight = false
+            screenshotGeneration++
         }
 
         val root = safeRoot()
@@ -352,14 +378,6 @@ class AdSkipperService : AccessibilityService() {
         val pkg = event.packageName?.toString() ?: return
         val now = System.currentTimeMillis()
 
-        // Ghi nhớ activity gần nhất của game (MainActivity / ad activity)
-        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
-            FRUIT_BLAST_PACKAGES.contains(pkg)
-        ) {
-            val cls = event.className?.toString()
-            if (!cls.isNullOrEmpty()) lastWindowClassName = cls
-        }
-
         // Hộp thoại hệ thống "Cho phép ... mở TikTok/Ch Play?"
         if (SYSTEM_DIALOG_PACKAGES.contains(pkg)) {
             val root = safeRoot()
@@ -376,6 +394,15 @@ class AdSkipperService : AccessibilityService() {
         noteForeground(pkg, now)
         handleAccidentalNavigation(pkg, now)
 
+        // Ghi nhớ activity gần nhất Sau khi noteForeground() — nếu không,
+        // lệnh xoá class ở noteForeground() sẽ ghi đè class vừa lấy được.
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            FRUIT_BLAST_PACKAGES.contains(pkg)
+        ) {
+            val cls = event.className?.toString()
+            if (!cls.isNullOrEmpty()) lastWindowClassName = cls
+        }
+
         // Chỉ xử lý sự kiện từ game được theo dõi
         if (!FRUIT_BLAST_PACKAGES.contains(pkg)) return
         if (restartingGame) return
@@ -383,8 +410,19 @@ class AdSkipperService : AccessibilityService() {
         lastProcessTime = now
 
         val root = safeRoot() ?: return
+        // Event có thể đến từ cửa sổ khác với rootInActiveWindow — dùng package
+        // của root để tránh bấm nhầm UI lạ khi vẫn tưởng đang ở game.
+        val rootPkg = try {
+            root.packageName?.toString()
+        } catch (e: Exception) {
+            null
+        }
+        if (rootPkg != null && rootPkg != pkg && !FRUIT_BLAST_PACKAGES.contains(rootPkg)) {
+            root.recycle()
+            return
+        }
         try {
-            processCurrentScreen(pkg, lastWindowClassName, now, root)
+            processCurrentScreen(rootPkg ?: pkg, lastWindowClassName, now, root)
         } finally {
             root.recycle()
         }
@@ -408,7 +446,15 @@ class AdSkipperService : AccessibilityService() {
         if (FRUIT_BLAST_PACKAGES.contains(pkg)) {
             if (pkg != lastForegroundPackage) {
                 onGameBoard = false
-                resumeBallTapTime = 0
+                // Giữ nguyên delay sau khi đóng QC; chỉ đặt lại khi đổi game.
+                resumeBallTapTime = if (!lastForegroundPackage.isNullOrEmpty() &&
+                    FRUIT_BLAST_PACKAGES.contains(lastForegroundPackage) &&
+                    lastForegroundPackage != pkg
+                ) {
+                    now + RESUME_BALL_TAP_DELAY
+                } else {
+                    maxOf(resumeBallTapTime, now + 1000L)
+                }
                 // Tránh dùng class của game khác khi vừa chuyển app.
                 lastWindowClassName = null
                 // Chỉ reset mốc tiến triển khi người dùng thực sự quay lại game
@@ -430,7 +476,8 @@ class AdSkipperService : AccessibilityService() {
     private fun isExternalPackage(pkg: String): Boolean =
         PLAY_STORE_PACKAGES.contains(pkg) ||
         BROWSER_PACKAGES.contains(pkg) ||
-        TIKTOK_PACKAGES.contains(pkg)
+        TIKTOK_PACKAGES.contains(pkg) ||
+        OTHER_EXTERNAL_PACKAGES.contains(pkg)
 
     /**
      * Chọn đúng game đang/đã được theo dõi. Ưu tiên package vừa xử lý,
@@ -473,6 +520,7 @@ class AdSkipperService : AccessibilityService() {
     }
 
     private fun handleAccidentalNavigation(pkg: String, now: Long) {
+        if (restartingGame) return
         if (!isExternalPackage(pkg)) return
 
         val target = resolveTrackedPackage(lastTrackedApp) ?: return
@@ -484,7 +532,9 @@ class AdSkipperService : AccessibilityService() {
         lastBackTime = now
         Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại $target")
         if (noteExternalAppBurst("Bị đẩy sang $pkg liên tục", now)) return
-        handler.postDelayed({ performGlobalAction(GLOBAL_ACTION_BACK) }, 300)
+        handler.postDelayed({
+            if (!restartingGame && isRunning) performGlobalAction(GLOBAL_ACTION_BACK)
+        }, 300)
     }
 
     // ---------------------------------------------------------------------
@@ -520,20 +570,23 @@ class AdSkipperService : AccessibilityService() {
         onGameBoard = false
         resumeBallTapTime = 0
         screenshotInFlight = false
+        screenshotGeneration++
         lastAdStartTime = 0L
         if (isMutedForAd) restoreVolumeAfterAd()
         log("⚠️ $reason — mở đa nhiệm, vuốt tắt và mở lại $target")
 
-        // 1) Mở đa nhiệm (nếu máy không hỗ trợ thì về Home).
-        if (!performGlobalAction(GLOBAL_ACTION_RECENTS)) {
-            performGlobalAction(GLOBAL_ACTION_HOME)
-        }
+        // 1) Mở đa nhiệm. Chỉ vuốt khi recents thực sự mở thành công,
+        // nếu không thì vuốt trên Home vô tình có thể kéo trang home.
+        val recentsOpened = performGlobalAction(GLOBAL_ACTION_RECENTS)
+        if (!recentsOpened) performGlobalAction(GLOBAL_ACTION_HOME)
 
         handler.postDelayed({
+            if (!isRunning) return@postDelayed
             // 2) Vuốt tắt card đang focus trong đa nhiệm.
-            swipeUpToDismissRecentCard()
+            if (recentsOpened) swipeUpToDismissRecentCard()
 
             handler.postDelayed({
+                if (!isRunning) return@postDelayed
                 // 3) Dọn tiến trình còn lại của đúng game này.
                 try {
                     val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -543,6 +596,7 @@ class AdSkipperService : AccessibilityService() {
                 }
 
                 handler.postDelayed({
+                    if (!isRunning) return@postDelayed
                     try {
                         // 4) Mở lại đúng package đã lưu từ đầu sequence.
                         val launch = packageManager.getLaunchIntentForPackage(target)
@@ -596,8 +650,9 @@ class AdSkipperService : AccessibilityService() {
         try {
             val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
             val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            if (savedMusicVolume < 0) savedMusicVolume = cur
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+            // Chỉ lưu sau khi set thành công, tránh khôi phục sai về sau.
+            if (savedMusicVolume < 0) savedMusicVolume = cur
             isMutedForAd = true
             Log.d(TAG, "Đã tắt tiếng quảng cáo (volume $cur -> 0, max=$max)")
         } catch (e: Exception) {
@@ -643,6 +698,7 @@ class AdSkipperService : AccessibilityService() {
         } else {
             if (isMutedForAd) restoreVolumeAfterAd()
             lastAdStartTime = 0L
+            confirmAdSkipped(now)
         }
 
         // 1) Popup nhận thưởng / nút Nhận
@@ -659,20 +715,24 @@ class AdSkipperService : AccessibilityService() {
             return
         }
 
-        // 2) Nút đóng quảng cáo
-        var closeButton = AdDetector.findCloseButton(
-            root,
-            allowEmptySquare = adWindow,
-            allowWeakTexts = adWindow
-        )
-        // Fallback theo vị trí (Klick'r): nút X luôn ở góc trên
-        if (closeButton == null && adWindow) {
-            closeButton = AdDetector.findPositionBasedCloseButton(root)
-        }
-        // Popup feedback / icon feedback: KHÔNG bấm bừa vào góc trên phải —
-        // đó thường là biểu tượng "đánh giá/quảng cáo này?" chứ không phải nút X.
-        if (closeButton == null && adWindow && AdDetector.hasFeedbackPopup(root)) {
-            Log.d(TAG, "Bỏ qua popup feedback (không bấm icon feedback)")
+        // 2) Nút đóng quảng cáo — CHỈ tìm khi chắc chắn đang ở cửa sổ quảng cáo.
+        // Nếu không, nút "Đóng"/"X" của game có thể bị bấm nhầm.
+        var closeButton: AccessibilityNodeInfo? = null
+        if (adWindow) {
+            closeButton = AdDetector.findCloseButton(
+                root,
+                allowEmptySquare = true,
+                allowWeakTexts = true
+            )
+            // Fallback theo vị trí (Klick'r): nút X luôn ở góc trên
+            if (closeButton == null) {
+                closeButton = AdDetector.findPositionBasedCloseButton(root)
+            }
+            // Popup feedback: KHÔNG bấm bừa vào góc trên phải — đó thường là
+            // biểu tượng "đánh giá/quảng cáo này?" chứ không phải nút X.
+            if (closeButton == null && AdDetector.hasFeedbackPopup(root)) {
+                Log.d(TAG, "Bỏ qua popup feedback (không bấm icon feedback)")
+            }
         }
         if (closeButton != null) {
             if (now - lastClickTime >= MIN_CLICK_INTERVAL) {
@@ -690,7 +750,7 @@ class AdSkipperService : AccessibilityService() {
                     lastClickTime = now
                     resumeBallTapTime = now + RESUME_BALL_TAP_DELAY
                     onGameBoard = false
-                    onAdSkipped(pkg, windowClass)
+                    onAdCloseClicked(pkg, windowClass, now)
                 }
             }
             return
@@ -813,6 +873,8 @@ class AdSkipperService : AccessibilityService() {
         screenshotInFlight = true
         screenshotStartTime = now
         lastBallTapTime = now
+        screenshotGeneration++
+        val generation = screenshotGeneration
         try {
             takeScreenshot(Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
                 override fun onSuccess(screenshot: ScreenshotResult) {
@@ -841,7 +903,15 @@ class AdSkipperService : AccessibilityService() {
                             try {
                                 val point = detectRandomBall(bmp)
                                 if (point != null) {
-                                    handler.post { tapBall(point.first, point.second) }
+                                    val tapTime = System.currentTimeMillis()
+                                    handler.post {
+                                        // Bỏ kết quả cũ nếu đã restart/đổi game trong lúc phân tích.
+                                        if (screenshotGeneration != generation ||
+                                            !isRunning || restartingGame ||
+                                            System.currentTimeMillis() - tapTime > MAX_TAP_AGE_MS
+                                        ) return@post
+                                        tapBall(point.first, point.second)
+                                    }
                                 } else {
                                     Log.d(TAG, "Không tìm thấy banh màu, chờ lần sau")
                                 }
@@ -887,6 +957,8 @@ class AdSkipperService : AccessibilityService() {
         val srcW = bitmap.width
         val srcH = bitmap.height
         if (srcW <= 0 || srcH <= 0) return null
+        // Chụp một snapshot để luồng phân tích không đọc vùng đang bị main thread thay đổi.
+        val region = ballRegion
 
         val targetW = 270
         val scale = targetW.toFloat() / srcW
@@ -898,10 +970,10 @@ class AdSkipperService : AccessibilityService() {
         if (small !== bitmap) small.recycle()
 
         // Vùng khay banh đã hiệu chuẩn theo từng game
-        val x0 = (dw * ballRegion[0]).toInt().coerceIn(0, dw - 1)
-        val x1 = (dw * ballRegion[1]).toInt().coerceIn(x0 + 1, dw)
-        val y0 = (dh * ballRegion[2]).toInt().coerceIn(0, dh - 1)
-        val y1 = (dh * ballRegion[3]).toInt().coerceIn(y0 + 1, dh)
+        val x0 = (dw * region[0]).toInt().coerceIn(0, dw - 1)
+        val x1 = (dw * region[1]).toInt().coerceIn(x0 + 1, dw)
+        val y0 = (dh * region[2]).toInt().coerceIn(0, dh - 1)
+        val y1 = (dh * region[3]).toInt().coerceIn(y0 + 1, dh)
 
         // Mặt nạ pixel "banh màu" (sat >= 0.5), không phụ thuộc độ sáng.
         val isBall = BooleanArray(dw * dh)
@@ -1014,8 +1086,13 @@ class AdSkipperService : AccessibilityService() {
         val chosen = candidates[(Math.random() * candidates.size).toInt()]
         val cx = chosen % dw
         val cy = chosen / dw
-        val screenX = (cx / scale).toInt().coerceIn(0, srcW - 1)
-        val screenY = (cy / scale).toInt().coerceIn(0, srcH - 1)
+        // Ảnh chụp có thể khác kích thước màn hình thực (density/multi-window):
+        // convert theo tỷ lệ thay vì dùng trực tiếp pixel của bitmap.
+        val dm = resources.displayMetrics
+        val displayW = dm.widthPixels.coerceAtLeast(1)
+        val displayH = dm.heightPixels.coerceAtLeast(1)
+        val screenX = ((cx.toFloat() / dw) * displayW).toInt().coerceIn(0, displayW - 1)
+        val screenY = ((cy.toFloat() / dh) * displayH).toInt().coerceIn(0, displayH - 1)
         Log.d(
             TAG,
             "Banh: majority bucket=$dominantBucket (${dominantCount}px), " +
@@ -1062,6 +1139,17 @@ class AdSkipperService : AccessibilityService() {
     }
 
     private fun tapBall(x: Int, y: Int) {
+        if (!isRunning || !isServiceEnabled() || restartingGame) return
+        // Kiểm tra lại ngay trước khi bấm: ảnh có thể đã cũ (đang QC/dialog).
+        val root = safeRoot() ?: return
+        val pkg = try {
+            root.packageName?.toString()
+        } catch (e: Exception) {
+            null
+        }
+        root.recycle()
+        if (pkg == null || !FRUIT_BLAST_PACKAGES.contains(pkg)) return
+
         ballTapCount++
         Log.d(TAG, "Bấm banh màu #$ballTapCount tại ($x,$y)")
         dispatchTap(x, y)
@@ -1099,6 +1187,7 @@ class AdSkipperService : AccessibilityService() {
      * @return true nếu đã bấm được nút Từ chối
      */
     private fun handleOpenAppDialog(root: AccessibilityNodeInfo): Boolean {
+        if (restartingGame) return false
         val now = System.currentTimeMillis()
         // Cooldown để tránh bấm lặp khi popup feedback/ad liên tục trigger
         if (now - lastOpenDialogDenyTime < OPEN_DIALOG_DENY_COOLDOWN_MS) return false
@@ -1212,15 +1301,27 @@ class AdSkipperService : AccessibilityService() {
     // Thống kê / log
     // ---------------------------------------------------------------------
 
-    private fun onAdSkipped(packageName: String, className: String?) {
-        val now = System.currentTimeMillis()
-        // Nếu vừa đếm cách đây < 3s, nhiều khả năng nút X chưa thực sự đóng
-        // quảng cáo; vẫn ghi log nhưng không tăng bộ đếm.
-        if (now - lastSkipCountTime < 3000) {
-            Log.i(TAG, "Đã bấm đóng QC (chưa xác nhận đóng, không tăng bộ đếm)")
+    /** Đã bấm nút đóng QC: chỉ ghi nhận, chờ màn hình quảng cáo biến mất mới đếm. */
+    private fun onAdCloseClicked(packageName: String, className: String?, now: Long) {
+        if (now - pendingAdCloseTime < MIN_CLICK_INTERVAL) {
+            Log.i(TAG, "Đã bấm đóng QC (chưa xác nhận đóng, bỏ qua)")
             return
         }
-        lastSkipCountTime = now
+        pendingAdCloseTime = now
+        pendingAdPackage = packageName
+        pendingAdClass = className
+        Log.i(TAG, "Đã bấm đóng QC, chờ xác nhận đã về game")
+    }
+
+    /** Gọi khi không còn dấu hiệu quảng cáo — quảng cáo đã thực sự đóng. */
+    private fun confirmAdSkipped(now: Long) {
+        if (pendingAdCloseTime <= 0 || now - pendingAdCloseTime < AD_CLOSE_CONFIRM_DELAY_MS) return
+
+        val packageName = pendingAdPackage ?: lastTrackedApp
+        val className = pendingAdClass
+        pendingAdCloseTime = 0L
+        pendingAdPackage = null
+        pendingAdClass = null
 
         val totalCount = prefs.getInt(KEY_SKIP_COUNT, 0) + 1
         val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
@@ -1232,10 +1333,7 @@ class AdSkipperService : AccessibilityService() {
             .apply()
 
         appendLog(logLine)
-
         Log.i(TAG, "$logLine (pkg=$packageName, class=$className)")
-        sessionSkipCount++
-
         sendBroadcastUpdate(logLine)
     }
 
@@ -1265,6 +1363,8 @@ class AdSkipperService : AccessibilityService() {
     override fun onInterrupt() {
         Log.w(TAG, "AdSkipperService bị gián đoạn")
         isRunning = false
-        handler.removeCallbacks(tickRunnable)
+        screenshotGeneration++
+        handler.removeCallbacksAndMessages(null)
+        if (isMutedForAd) restoreVolumeAfterAd()
     }
 }
