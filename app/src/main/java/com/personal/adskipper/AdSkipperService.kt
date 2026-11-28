@@ -669,7 +669,7 @@ class AdSkipperService : AccessibilityService() {
     private fun tryTapRandomBall(now: Long) {
         // Đang chờ quay lại màn hình chính sau khi nhận thưởng/đóng quảng cáo
         if (now < resumeBallTapTime) return
-        if (now - lastBallTapTime < MIN_BALL_TAP_INTERVAL) return
+        if (now - lastBallTapTime < MIN_BALL_TAP_INTERVAL + (Math.random() * 500).toLong()) return
         if (screenshotInFlight) return
 
         // API < 30 không hỗ trợ chụp màn hình qua AccessibilityService:
@@ -939,7 +939,10 @@ class AdSkipperService : AccessibilityService() {
 
     private fun dispatchTap(x: Int, y: Int): Boolean {
         return try {
-            val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+            // Jitter nhỏ để mô phỏng thao tác người dùng (Klick'r-style)
+            val jx = (Math.random() * 6 - 3).toInt()
+            val jy = (Math.random() * 6 - 3).toInt()
+            val path = Path().apply { moveTo((x + jx).toFloat(), (y + jy).toFloat()) }
             val stroke = GestureDescription.StrokeDescription(path, 0, 60)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
             dispatchGesture(gesture, null, null)
@@ -1035,7 +1038,20 @@ class AdSkipperService : AccessibilityService() {
     private fun performClickOnNode(node: AccessibilityNodeInfo): Boolean {
         if (!node.isVisibleToUser) return false
 
-        // Phương thức 1: performAction trực tiếp
+        val r = Rect()
+        node.getBoundsInScreen(r)
+
+        // Klick'r-style: ưu tiên gesture tap (khó bị phát hiện hơn performAction)
+        if (r.width() > 0 && r.height() > 0) {
+            // Thêm jitter nhỏ để mô phỏng thao tác người dùng
+            val jitterX = (Math.random() * 6 - 3).toInt()
+            val jitterY = (Math.random() * 6 - 3).toInt()
+            if (dispatchTap(r.centerX() + jitterX, r.centerY() + jitterY)) {
+                return true
+            }
+        }
+
+        // Phương thức 1: performAction trực tiếp (fallback)
         if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
             return true
         }
@@ -1052,13 +1068,6 @@ class AdSkipperService : AccessibilityService() {
             current.recycle()
             current = parent
             depth++
-        }
-
-        // Phương thức 3: tap bằng gesture đúng tâm node
-        val r = Rect()
-        node.getBoundsInScreen(r)
-        if (r.width() > 0 && r.height() > 0) {
-            return dispatchTap(r.centerX(), r.centerY())
         }
 
         return false
