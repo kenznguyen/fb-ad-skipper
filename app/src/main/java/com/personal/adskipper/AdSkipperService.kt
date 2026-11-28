@@ -159,6 +159,7 @@ class AdSkipperService : AccessibilityService() {
     private fun nextBackGap() = randBetween(1200, 2500)
     private fun nextStartGap() = randBetween(3200, 5400)
     private fun nextForcedRestartGap() = randBetween(90_000, 115_000)
+    private fun nextClaimGap() = randBetween(3000, 5000)
 
     // Chống click liên tục giữa các nút (Nhận / Đóng / Từ chối)
     private var nextClickAllowedAt = 0L
@@ -168,6 +169,9 @@ class AdSkipperService : AccessibilityService() {
     private fun markClick(now: Long = System.currentTimeMillis()) {
         nextClickAllowedAt = now + nextClickGap()
     }
+
+    // Cooldown riêng cho nút Nhận, tránh bấm lại khi popup chưa đóng hẳn.
+    private var nextClaimAllowedAt = 0L
 
     // Bấm banh màu
     private var nextBallAllowedAt = 0L
@@ -889,10 +893,13 @@ class AdSkipperService : AccessibilityService() {
 
         // 1) Popup nhận thưởng / nút Nhận
         val claimButton = AdDetector.findClaimButton(root)
-        if (claimButton != null && (!adWindow || AdDetector.hasRewardTitle(root))) {
+        if (claimButton != null && now >= nextClaimAllowedAt &&
+            (!adWindow || AdDetector.hasRewardTitle(root))
+        ) {
             if (canClick(now)) {
-                if (performClickOnNode(claimButton)) {
+                if (performReliableClickOnNode(claimButton)) {
                     markClick(now)
+                    nextClaimAllowedAt = now + nextClaimGap()
                     resumeBallTapTime = now + nextResumeDelay()
                     onGameBoard = false
                     Log.i(TAG, "Đã bấm Nhận thưởng")
@@ -1503,6 +1510,26 @@ class AdSkipperService : AccessibilityService() {
      * Klick'r-style: ưu tiên gesture tap (có jitter nhỏ) để khó bị phát hiện
      * hơn performAction; fallback sang performAction nếu dispatchGesture lỗi.
      */
+    /**
+     * Click chắc chắn cho nút Nhận thưởng: ưu tiên performAction (popup nhỏ,
+     * gesture có jitter dễ trượt làm popup không đóng rồi bị bấm lại mãi).
+     */
+    private fun performReliableClickOnNode(node: AccessibilityNodeInfo): Boolean {
+        if (!node.isVisibleToUser) return false
+        if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
+        var current = node.parent
+        var depth = 0
+        while (current != null && depth < 3) {
+            val ok = current.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            val parent = current.parent
+            current.recycle()
+            if (ok) return true
+            current = parent
+            depth++
+        }
+        return performClickOnNode(node)
+    }
+
     private fun performClickOnNode(node: AccessibilityNodeInfo): Boolean {
         if (!node.isVisibleToUser) return false
 
