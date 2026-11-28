@@ -128,6 +128,9 @@ class AdSkipperService : AccessibilityService() {
             lastForegroundPackage = pkg
             return
         }
+        // Bỏ qua system UI để không ghi đè app foreground gần nhất
+        if (pkg == "com.android.systemui") return
+
         if (lastForegroundPackage == packageName &&
             (pkg in PLAY_STORE_PACKAGES || pkg in BROWSER_PACKAGES)) {
             Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại app")
