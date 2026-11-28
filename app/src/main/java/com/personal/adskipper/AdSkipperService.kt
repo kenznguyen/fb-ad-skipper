@@ -118,8 +118,11 @@ class AdSkipperService : AccessibilityService() {
             return
         }
 
-        // Tìm nút đóng quảng cáo
-        val closeButton = AdDetector.findCloseButton(rootNode)
+        // Tìm nút đóng quảng cáo.
+        // Nếu đây là cửa sổ quảng cáo (vd SmartDigiMkt ATPortraitActivity),
+        // cho phép nút X nhỏ vuông KHÔNG có text để đóng khi khả thi.
+        val adWindow = AdDetector.isAdWindow(packageName, event.className?.toString())
+        val closeButton = AdDetector.findCloseButton(rootNode, allowEmptySquare = adWindow)
 
         if (closeButton != null) {
             // Thử click nút đóng

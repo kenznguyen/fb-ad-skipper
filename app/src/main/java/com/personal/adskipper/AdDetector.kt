@@ -61,9 +61,14 @@ object AdDetector {
      * Tìm nút đóng quảng cáo trong cây Accessibility Node.
      *
      * @param rootNode Node gốc của cửa sổ hiện tại
+     * @param allowEmptySquare Trong cửa sổ quảng cáo, cho phép nút X nhỏ vuông
+     *   KHÔNG có text (nhiều SDK quảng cáo vẽ X rỗng chữ, vd SmartDigiMkt ATPortrait)
      * @return AccessibilityNodeInfo của nút đóng nếu tìm thấy, null nếu không
      */
-    fun findCloseButton(rootNode: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+    fun findCloseButton(
+        rootNode: AccessibilityNodeInfo?,
+        allowEmptySquare: Boolean = false
+    ): AccessibilityNodeInfo? {
         if (rootNode == null) return null
 
         // Thử tìm theo resource ID trước (nhanh và chính xác nhất)
@@ -88,7 +93,7 @@ object AdDetector {
         }
 
         // Tìm đệ quy sâu hơn trong cây node
-        return findCloseButtonRecursive(rootNode, depth = 0)
+        return findCloseButtonRecursive(rootNode, depth = 0, allowEmptySquare = allowEmptySquare)
     }
 
     /**
@@ -97,17 +102,18 @@ object AdDetector {
      */
     private fun findCloseButtonRecursive(
         node: AccessibilityNodeInfo?,
-        depth: Int
+        depth: Int,
+        allowEmptySquare: Boolean
     ): AccessibilityNodeInfo? {
         if (node == null || depth > 15) return null
 
         // Kiểm tra node hiện tại
-        if (isCloseButton(node)) return node
+        if (isCloseButton(node, allowEmptySquare)) return node
 
         // Duyệt các node con
         for (i in 0 until node.childCount) {
             val child = node.getChild(i) ?: continue
-            val result = findCloseButtonRecursive(child, depth + 1)
+            val result = findCloseButtonRecursive(child, depth + 1, allowEmptySquare)
             if (result != null) return result
         }
 
@@ -117,7 +123,7 @@ object AdDetector {
     /**
      * Kiểm tra xem một node có phải là nút đóng quảng cáo không.
      */
-    private fun isCloseButton(node: AccessibilityNodeInfo): Boolean {
+    private fun isCloseButton(node: AccessibilityNodeInfo, allowEmptySquare: Boolean): Boolean {
         if (!node.isClickable || !node.isVisibleToUser) return false
 
         // Kiểm tra text
@@ -129,14 +135,17 @@ object AdDetector {
         if (desc.isNotEmpty() && CLOSE_BUTTON_TEXTS.any { desc.contains(it.lowercase()) }) return true
 
         // Kiểm tra resource ID
-        val viewId = node.viewIdResourceName ?: ""
-        if (CLOSE_BUTTON_RESOURCE_IDS.any { viewId.endsWith(it) || viewId == it }) return true
+        val viewId = (node.viewIdResourceName ?: "").lowercase()
+        if (CLOSE_BUTTON_RESOURCE_IDS.any { viewId.endsWith(it.lowercase()) || viewId == it.lowercase() }) return true
+        // Tên id chứa "close"/"skip" (vd SmartDigiMkt: ...close..., ...skip...)
+        if (viewId.contains("close") || viewId.contains("skip")) return true
 
         // Kiểm tra nút nhỏ hình vuông (thường là nút X đóng quảng cáo)
         // Các nút X của quảng cáo thường có kích thước 30dp-60dp.
-        // CHỈ tính khi node có glyph X rõ ràng; KHÔNG tính node rỗng chữ để tránh
-        // bấm nhầm icon ô vuông trong popup khác (vd popup nhận thưởng có icon reward).
-        if (text == "x" || text == "×" || text == "✕" || text == "✗" || text == "✖") {
+        // Node có glyph X rõ ràng luôn tính; node rỗng chữ CHỈ tính khi đang ở
+        // cửa sổ quảng cáo (allowEmptySquare) để tránh bấm nhầm popup khác.
+        val hasXGlyph = text == "x" || text == "×" || text == "✕" || text == "✗" || text == "✖"
+        if (hasXGlyph || (allowEmptySquare && text.isEmpty())) {
             val bounds = android.graphics.Rect()
             node.getBoundsInScreen(bounds)
             val width = bounds.width()
@@ -205,7 +214,12 @@ object AdDetector {
             "com.ironsource.mediationsdk.activities.InterstitialActivity",
             "com.vungle.warren.ui.VungleActivity",
             "com.applovin.adview.AppLovinFullscreenActivity",
-            "com.facebook.ads.AudienceNetworkActivity"
+            "com.facebook.ads.AudienceNetworkActivity",
+            // SmartDigiMkt ad SDK (vd Fruit Blast trên máy kia hiện quảng cáo này)
+            "com.smartdigimkt.sdk.basead.ui.ATPortraitActivity",
+            "com.smartdigimkt.sdk",
+            "com.smartdigimkt",
+            "ATPortraitActivity"
         )
         return adClasses.any { className?.contains(it) == true } ||
                className?.lowercase()?.contains("ad") == true
