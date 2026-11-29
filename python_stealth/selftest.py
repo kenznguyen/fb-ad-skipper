@@ -130,7 +130,7 @@ def check_storyblast_gate() -> None:
     story.pending_reward_at = time.monotonic() - 200.0
     story.last_action_at["claim"] = time.monotonic()
     assert story.decide(None, "com.story.blast.video.play/com.applovin.adview.AppLovinFullscreenActivity") is None
-    assert story.pending_reward_at > 0, "đang chạy QC nhưng bị tính no-fill"
+    assert story.pending_reward_at != 0.0, "đang chạy QC nhưng bị tính no-fill"
     assert story.decide(None, "com.story.blast.video.play/com.story.blast.video.play.MainActivity") is None
     assert story.pending_reward_at == 0.0, "QC đóng xong nhưng không reset pending"
     print("✓ StoryBlast chờ AppLovin tự đóng, không báo no-fill nhầm")
