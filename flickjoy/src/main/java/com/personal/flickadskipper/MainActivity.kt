@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.content.IntentFilter
+import android.media.projection.MediaProjectionManager
 import android.os.Bundle
 import android.provider.Settings
 import android.text.TextUtils
@@ -12,6 +13,7 @@ import android.view.View
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import com.personal.flickadskipper.databinding.ActivityMainBinding
+import com.personal.flickadskipper.remote.RemoteControlService
 
 /**
  * MainActivity: Màn hình chính của ứng dụng.
@@ -27,6 +29,8 @@ class MainActivity : AppCompatActivity() {
 
     // Tránh ghi đè preference khi tự đặt lại trạng thái Switch theo service
     private var suppressToggleSave = false
+
+    private val requestProjection = 9101
 
     // BroadcastReceiver nhận cập nhật từ FlickAdSkipperService
     private val statsReceiver = object : BroadcastReceiver() {
@@ -53,6 +57,7 @@ class MainActivity : AppCompatActivity() {
 
         setupClickListeners()
         setupToggle()
+        setupRemoteControls()
         loadSavedStats()
     }
 
@@ -60,6 +65,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         // Cập nhật trạng thái service mỗi khi quay lại màn hình
         updateServiceStatus()
+        updateRemoteStatus()
 
         // Đăng ký receiver nhận cập nhật từ service
         val filter = IntentFilter(FlickAdSkipperService.ACTION_STATS_UPDATED)
@@ -137,6 +143,65 @@ class MainActivity : AppCompatActivity() {
         binding.btnClearLog.setOnClickListener {
             clearLog()
         }
+    }
+
+    /**
+     * Xem màn hình / điều khiển từ xa (kiểu scrcpy, chạy ngay trong app FlickJoy).
+     */
+    private fun setupRemoteControls() {
+        binding.btnStartRemote.setOnClickListener {
+            val manager = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+            @Suppress("DEPRECATION")
+            startActivityForResult(manager.createScreenCaptureIntent(), requestProjection)
+        }
+
+        binding.btnStopRemote.setOnClickListener {
+            startService(
+                Intent(this, RemoteControlService::class.java).setAction(RemoteControlService.ACTION_STOP)
+            )
+            Toast.makeText(this, "Đã tắt xem từ xa", Toast.LENGTH_SHORT).show()
+            updateRemoteStatus()
+        }
+
+        binding.tvRemoteUrl.setOnClickListener {
+            val url = RemoteControlService.localUrl
+            if (url.isEmpty()) return@setOnClickListener
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("FlickJoy Remote", url))
+            Toast.makeText(this, "Đã copy link remote", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != requestProjection) return
+        if (resultCode == RESULT_OK && data != null) {
+            val intent = Intent(this, RemoteControlService::class.java).apply {
+                action = RemoteControlService.ACTION_START
+                putExtra(RemoteControlService.EXTRA_RESULT_CODE, resultCode)
+                putExtra(RemoteControlService.EXTRA_PROJECTION_DATA, data)
+            }
+            startForegroundService(intent)
+            Toast.makeText(this, "Đang khởi động xem từ xa…", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(this, "Không cấp quyền ghi màn hình", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun updateRemoteStatus() {
+        val running = RemoteControlService.isRunning
+        binding.tvRemoteStatus.text = if (running) {
+            "✅ Đang phát màn hình"
+        } else {
+            "⚠️ Chưa bật xem từ xa"
+        }
+        binding.tvRemoteUrl.text = if (running) {
+            "${RemoteControlService.localUrl}\n(chạm để copy)"
+        } else {
+            "Token: ${RemoteControlService.token(this)}"
+        }
+        binding.btnStopRemote.isEnabled = running
     }
 
     /**
