@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 rootProject.name = "FruitBlastAdSkipper"
 include(":app")
 include(":flickjoy")
+include(":stealth")
+include(":stealth")

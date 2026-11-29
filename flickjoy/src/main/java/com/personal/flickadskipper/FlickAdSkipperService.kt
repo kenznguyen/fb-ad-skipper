@@ -14,6 +14,11 @@ import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Toast
+import com.personal.stealth.Stealth
+import com.personal.stealth.TaskGroup
+import com.personal.stealth.TapSpec
+import com.personal.stealth.NetworkAwareness
+import com.personal.stealth.ResourceControl
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -53,7 +58,11 @@ class FlickAdSkipperService : AccessibilityService() {
     }
 
     private lateinit var prefs: android.content.SharedPreferences
+    private val stealth by lazy { Stealth(this) }
     private val handler = Handler(Looper.getMainLooper())
+
+    // Network awareness độc lập với Ad Detection Engine.
+    private lateinit var stealthNetwork: NetworkAwareness
 
     // Trạng thái phiên xem drama (giống nguyên tắc bản game).
     private enum class Phase { IDLE, SESSION_ACTIVE, AD_CONTEXT, RESTARTING }
@@ -79,7 +88,6 @@ class FlickAdSkipperService : AccessibilityService() {
     // Nhiệm vụ hàng ngày: chỉ bật sau khi người dùng chuyển từ MainActivity
     // sang tab "Nhiệm vụ" (tab_task được chọn / có node "Thưởng hằng ngày").
     private enum class ScreenKind { MAIN, TASK, OTHER }
-    private enum class TaskGroup { DAILY, AD_REWARD }
     private var previousScreenKind = ScreenKind.OTHER
     private var dailyTaskActive = false
     private var nextTaskClaimAt = 0L
@@ -98,20 +106,14 @@ class FlickAdSkipperService : AccessibilityService() {
     private var externalBurstStart = 0L
 
     private fun randBetween(min: Long, max: Long): Long =
-        if (max <= min) min else min + (Math.random() * (max - min + 1)).toLong()
+        stealth.timing.randBetween(min, max)
 
-    private fun nextTickGap(): Long {
-        val base = randBetween(600, 1000)
-        return base + if (Math.random() < 0.12) randBetween(200, 700) else 0L
-    }
-    private fun nextClickGap(): Long {
-        val base = randBetween(900, 1800)
-        return base + if (Math.random() < 0.12) randBetween(200, 800) else 0L
-    }
-    private fun nextClaimGap() = randBetween(3500, 6000)
-    private fun nextBackGap() = randBetween(1300, 2600)
-    private fun nextDenyGap() = randBetween(2200, 4300)
-    private fun nextRestartGap() = randBetween(90_000, 115_000)
+    private fun nextTickGap(): Long = stealth.timing.nextTickGap()
+    private fun nextClickGap(): Long = stealth.timing.nextClickGap()
+    private fun nextClaimGap(): Long = stealth.timing.nextClaimGap()
+    private fun nextBackGap(): Long = stealth.timing.nextBackGap()
+    private fun nextDenyGap(): Long = stealth.timing.nextDenyGap()
+    private fun nextRestartGap(): Long = stealth.timing.nextRestartGap()
 
     private val AD_CONTEXT_WINDOW_MS = 25_000L
     private val AD_STUCK_MS = 120_000L
@@ -160,6 +162,8 @@ class FlickAdSkipperService : AccessibilityService() {
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         isRunning = true
         phase = Phase.IDLE
+        stealth.reset()
+        stealthNetwork = NetworkAwareness(applicationContext)
         lastProgressAt = System.currentTimeMillis()
         Log.i(TAG, "FlickJoy Ad Skipper đã khởi động")
     }
@@ -193,6 +197,7 @@ class FlickAdSkipperService : AccessibilityService() {
         deactivateSession("service dừng")
         handler.removeCallbacksAndMessages(null)
         restoreVolume()
+        if (::stealthNetwork.isInitialized) stealthNetwork.unregister()
         Log.i(TAG, "FlickJoy Ad Skipper đã dừng")
     }
 
@@ -201,6 +206,7 @@ class FlickAdSkipperService : AccessibilityService() {
         deactivateSession("service gián đoạn")
         handler.removeCallbacksAndMessages(null)
         restoreVolume()
+        if (::stealthNetwork.isInitialized) stealthNetwork.unregister()
     }
 
     private fun isEnabled(): Boolean = prefs.getBoolean(KEY_SERVICE_ENABLED, true)
@@ -396,8 +402,7 @@ class FlickAdSkipperService : AccessibilityService() {
             val key = nodeKey(id, node)
             if (key == lastTaskClaimKey && now - lastTaskClaimTime < keyCooldown) continue
             if (tapNode(node)) {
-                nextTaskClaimAt = now + randBetween(2000, 4000) +
-                        if (Math.random() < 0.15) randBetween(500, 1500) else 0L
+                nextTaskClaimAt = now + stealth.timing.nextTaskClaimGap()
                 lastTaskClaimKey = key
                 lastTaskClaimTime = now
                 dailyRotationIndex = (idx + 1).mod(size)
@@ -424,9 +429,13 @@ class FlickAdSkipperService : AccessibilityService() {
 
     private fun tick() {
         if (!isRunning || !isEnabled()) return
-        // Đôi khi bỏ qua một nhịp để phá chu kỳ đều đặn của máy.
-        if (Math.random() < 0.07) return
+        // Đôi khi bỏ qua một nhịp để phá chu kỳ đều đặn của máy. (Stealth)
+        if (stealth.timing.shouldSkipTick()) return
         val now = System.currentTimeMillis()
+        // Resource Control: không chạy khi thiếu RAM / pin quá thấp / nền.
+        if (!stealth.resource.canRun(resourceSnapshot())) return
+        // Network Awareness: backoff khi mất mạng / lỗi; không che giấu lỗi.
+        if (::stealthNetwork.isInitialized && !stealthNetwork.canAttempt(now)) return
         val root = safeRoot() ?: return
         try {
             val pkg = rootPackage(root)
@@ -699,8 +708,9 @@ class FlickAdSkipperService : AccessibilityService() {
         val r = Rect()
         node.getBoundsInScreen(r)
         if (r.width() > 0 && r.height() > 0) {
-            val p = randomPointInRect(r)
-            if (dispatchTap(p.first, p.second, r)) return true
+            val p = stealth.interaction.randomPointInRect(r)
+            val spec = stealth.interaction.shapeTap(p.first, p.second, r)
+            if (dispatchTap(spec)) return true
         }
         return try {
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -709,57 +719,21 @@ class FlickAdSkipperService : AccessibilityService() {
         }
     }
 
-    /** Chọn điểm không phải lúc nào cũng center, nằm trong vùng trung tâm. */
-    private fun randomPointInRect(r: Rect): Pair<Int, Int> {
-        if (r.width() <= 4 || r.height() <= 4) return Pair(r.centerX(), r.centerY())
-        val insetX = (r.width() * 0.22).toInt().coerceIn(0, r.width() / 2 - 1)
-        val insetY = (r.height() * 0.22).toInt().coerceIn(0, r.height() / 2 - 1)
-        val minX = r.left + insetX
-        val maxX = (r.right - insetX - 1).coerceAtLeast(minX)
-        val minY = r.top + insetY
-        val maxY = (r.bottom - insetY - 1).coerceAtLeast(minY)
-        val x = randBetween(minX.toLong(), maxX.toLong()).toInt()
-        val y = randBetween(minY.toLong(), maxY.toLong()).toInt()
-        return Pair(x, y)
-    }
-
     private fun clampInt(v: Int, lo: Int, hi: Int): Int =
         if (v < lo) lo else if (v > hi) hi else v
 
-    /**
-     * Gesture có ngẫu nhiên nhẹ: jitter, start delay, duration, và đôi khi
-     * một drift ngắn, không phải luôn một điểm/ nhịp cố định.
-     */
-    private fun dispatchTap(x: Int, y: Int, bounds: Rect? = null): Boolean {
-        val jitter = randBetween(6, 9).toInt() // jitter ±6..9px
-        var jx = x + (-jitter..jitter).random()
-        var jy = y + (-jitter..jitter).random()
-        val hasDrift = Math.random() < 0.30
-        val dx = if (hasDrift) (-4..4).random() else 0
-        val dy = if (hasDrift) (-4..4).random() else 0
-
-        bounds?.let {
-            if (it.width() > 0 && it.height() > 0) {
-                jx = clampInt(jx, it.left, (it.right - 1).coerceAtLeast(it.left))
-                jy = clampInt(jy, it.top, (it.bottom - 1).coerceAtLeast(it.top))
-            }
-        }
-        var ex = jx + dx
-        var ey = jy + dy
-        bounds?.let {
-            if (it.width() > 0 && it.height() > 0) {
-                ex = clampInt(ex, it.left, (it.right - 1).coerceAtLeast(it.left))
-                ey = clampInt(ey, it.top, (it.bottom - 1).coerceAtLeast(it.top))
-            }
-        }
-
-        val start = android.os.SystemClock.uptimeMillis() + randBetween(0, 60)
-        val duration = randBetween(55, 115)
+    private fun dispatchTap(spec: TapSpec): Boolean {
         val path = android.graphics.Path().apply {
-            moveTo(jx.toFloat(), jy.toFloat())
-            if (hasDrift) lineTo(ex.toFloat(), ey.toFloat())
+            moveTo(spec.x.toFloat(), spec.y.toFloat())
+            if (spec.driftX != 0 || spec.driftY != 0) {
+                lineTo((spec.x + spec.driftX).toFloat(), (spec.y + spec.driftY).toFloat())
+            }
         }
-        val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(path, start, duration)
+        val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
+            path,
+            android.os.SystemClock.uptimeMillis() + spec.startDelayMs,
+            spec.durationMs
+        )
         return try {
             dispatchGesture(
                 android.accessibilityservice.GestureDescription.Builder()
@@ -772,6 +746,32 @@ class FlickAdSkipperService : AccessibilityService() {
     }
 
     private fun canProcess(now: Long) = now >= nextProcessAt
+
+    private fun resourceSnapshot(): ResourceControl.ResourceSnapshot {
+        val lowMemory = try {
+            val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+            val info = android.app.ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+            info.lowMemory
+        } catch (_: Exception) { false }
+        val batteryPercent = try {
+            val bm = getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+            val v = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+            if (v in 0..100) v else -1
+        } catch (_: Exception) { -1 }
+        val isCharging = try {
+            (getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager).isCharging
+        } catch (_: Exception) { false }
+        val powerSave = try {
+            (getSystemService(Context.POWER_SERVICE) as android.os.PowerManager).isPowerSaveMode
+        } catch (_: Exception) { false }
+        return ResourceControl.ResourceSnapshot(
+            batteryPercent = batteryPercent,
+            isCharging = isCharging,
+            isPowerSaveMode = powerSave,
+            lowMemory = lowMemory,
+            foreground = true
+        )
+    }
 
     // ---------------------------------------------------------------------
     // Điều hướng ngoài / hộp thoại hệ thống (chỉ khi có ngữ cảnh QC)
