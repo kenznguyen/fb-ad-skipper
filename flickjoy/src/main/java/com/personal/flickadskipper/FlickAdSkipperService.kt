@@ -708,6 +708,8 @@ class FlickAdSkipperService : AccessibilityService() {
         val r = Rect()
         node.getBoundsInScreen(r)
         if (r.width() > 0 && r.height() > 0) {
+            // ACTION_CLICK là phương thức chính trên MIUI (gesture bị chặn 100%).
+            if (node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return true
             val b = com.personal.stealth.InteractionControl.TapBounds(r.left, r.top, r.right, r.bottom)
             val p = stealth.interaction.randomPointInRect(b)
             val spec = stealth.interaction.shapeTap(p.first, p.second, b)
@@ -730,10 +732,14 @@ class FlickAdSkipperService : AccessibilityService() {
                 lineTo(spec.endX.toFloat(), spec.endY.toFloat())
             }
         }
+        // Dùng uptimeMillis hiện tại (không cộng startDelay), cap thời lượng ngắn
+        // để tránh lỗi "Gesture would exceed maximum duration" trên MIUI.
+        val eventTime = android.os.SystemClock.uptimeMillis()
+        val durationMs = spec.durationMs.coerceAtMost(80L)
         val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
             path,
-            android.os.SystemClock.uptimeMillis() + spec.startDelayMs,
-            spec.durationMs
+            eventTime,
+            durationMs
         )
         return try {
             dispatchGesture(
