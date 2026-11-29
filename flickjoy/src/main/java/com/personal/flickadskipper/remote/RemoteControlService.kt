@@ -526,12 +526,11 @@ class RemoteControlService : Service() {
 
     private fun serveMjpeg(socket: Socket) {
         val out = socket.getOutputStream()
-        out.write(
+        out.write((
             "HTTP/1.1 200 OK\r\n" +
             "Content-Type: multipart/x-mixed-replace; boundary=--flickframe\r\n" +
             "Cache-Control: no-cache\r\nConnection: close\r\n\r\n"
-                .toByteArray(Charsets.US_ASCII)
-        )
+            ).toByteArray(Charsets.US_ASCII))
         out.flush()
         val client = Client(socket, out, ClientKind.MJPEG)
         clients.add(client)
@@ -560,12 +559,16 @@ class RemoteControlService : Service() {
     private fun moduleEnabled(): Boolean =
         prefs.getBoolean(FlickAdSkipperService.KEY_SERVICE_ENABLED, true)
 
+    // UserHandle.myUserId() là API ẩn; hashCode() của UserHandle trả về user id
+    // (hữu ích để biết app đang chạy ở profile chính hay profile Shelter).
+    private fun currentUserId(): Int = android.os.Process.myUserHandle().hashCode()
+
     private fun statusJson(): JSONObject = JSONObject().apply {
         put("moduleEnabled", moduleEnabled())
         put("skipCount", prefs.getInt(FlickAdSkipperService.KEY_SKIP_COUNT, 0))
         put("lastSkip", prefs.getString(FlickAdSkipperService.KEY_LAST_SKIP, "Chưa có") ?: "Chưa có")
         put("log", prefs.getString(FlickAdSkipperService.KEY_LOG, "") ?: "")
-        put("user", android.os.UserHandle.myUserId())
+        put("user", currentUserId())
         put("stream", "/stream?token=${token(this@RemoteControlService)}")
         put("mjpeg", "/mjpeg?token=${token(this@RemoteControlService)}")
     }
@@ -578,7 +581,7 @@ class RemoteControlService : Service() {
 <style>body{background:#121212;color:#eee;font-family:sans-serif;margin:12px}img{width:100%;border:1px solid #444}button{padding:8px 12px;margin:4px}</style>
 </head><body>
 <h2>🎬 FlickJoy Remote</h2>
-<p>Module: <b id="state">…</b> · người dùng (profile): <b>${android.os.UserHandle.myUserId()}</b></p>
+<p>Module: <b id="state">…</b> · người dùng (profile): <b>${currentUserId()}</b></p>
 <button onclick="toggle(true)">Bật module</button>
 <button onclick="toggle(false)">Tắt module</button>
 <p><img src="/mjpeg?token=$token" alt="Live screen"></p>
