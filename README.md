@@ -71,3 +71,7 @@ Trong màn hình chính của FlickJoy Ad Skipper:
    - `GET /api/toggle?token=...&enabled=true|false` — bật/tắt module FlickJoy.
 
 Lưu ý: token được tạo ngẫu nhiên lần đầu và lưu trong app; chỉ dùng trên mạng tin cậy. Có thể cài app vào **profile công việc của Shelter** — remote vẫn hoạt động, và trường `user` trong `/api/status` cho biết đang chạy ở profile nào. Khi tắt công tắc trong app hoặc qua API, service FlickJoy dừng hoàn toàn (kể cả foreground notification).
+
+### Stealth bot (không dùng Accessibility)
+
+`python_stealth/` là luồng mới: bot Python thuần lấy màn hình qua **scrcpy**, nhận diện bằng **OpenCV**, bấm qua control socket của scrcpy. **Không cần Accessibility Service**. Xem [`python_stealth/README.md`](python_stealth/README.md) để cài đặt, cắt template ảnh mẫu và chạy thử `--dry-run`. Các module Android (`app`, `flickjoy`, `stealth`) được giữ lại làm bản cũ; luồng Python là cơ chế stealth thay thế.
