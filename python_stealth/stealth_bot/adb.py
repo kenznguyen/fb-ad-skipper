@@ -114,6 +114,19 @@ class Adb:
                 return line.split("mCurrentFocus=", 1)[1].strip()
         return ""
 
+    def visible_windows(self, package: str) -> str:
+        """Các cửa sổ đang hiển thị của package, kể cả khi focus thuộc app khác.
+
+        Trên MIUI, ai.antigem có thể giữ mCurrentFocus trong khi popup FlickJoy
+        vẫn đang render. Chỉ dùng mCurrentFocus sẽ bỏ sót frame hợp lệ.
+        """
+        out = self.shell("dumpsys window windows")
+        return "\n".join(
+            line.strip()
+            for line in out.splitlines()
+            if "Window{" in line and package in line
+        )
+
     def start_app(self, package: str) -> None:
         self.shell(f"monkey -p {package} -c android.intent.category.LAUNCHER 1")
 

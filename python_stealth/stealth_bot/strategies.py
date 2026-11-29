@@ -4,15 +4,15 @@ from __future__ import annotations
 
 import random
 import time
-from dataclasses import dataclass, field
-from typing import List, Optional
+from dataclasses import dataclass
+from typing import Optional
 
 from .vision import Detection, Vision
 
 
 @dataclass
 class Action:
-    kind: str          # "tap" | "swipe" | "restart"
+    kind: str          # "tap" | "back" | "swipe" | "restart"
     x: int = 0
     y: int = 0
     stealth_kind: str = "tap"
@@ -38,7 +38,7 @@ class BaseStrategy:
         if self.debug:
             print(f"[strategy] {message}")
 
-    def decide(self, frame) -> Optional[Action]:  # pragma: no cover
+    def decide(self, frame, foreground: str = "") -> Optional[Action]:  # pragma: no cover
         raise NotImplementedError
 
     def note_result(self, action: Action, success: bool) -> None:
@@ -55,50 +55,117 @@ class FlickJoyStrategy(BaseStrategy):
 
     MAX_DOUBLE = 3
 
-    def __init__(self, vision: Vision, debug: bool = False):
+    def __init__(
+        self,
+        vision: Vision,
+        debug: bool = False,
+        claim_cooldown: float = 40.0,
+        ad_context_window: float = 30.0,
+        reward_wait: float = 25.0,
+        no_fill_backoff: float = 30.0,
+    ):
         super().__init__(vision, debug)
         # Một task = một popup; đếm chung cho mọi biến thể template của nút
         # doubleCashBt ("NHÂN ĐÔI"/"NHẬN TẤT CẢ") và reset khi bấm "Nhận ít hơn".
         self.double_count = 0
         self.ad_started_at = 0.0
+        # APK dùng AppLovin MAX; luồng Bigo mất ~15s mới có ad. Các khoảng
+        # thời gian này nằm ở strategy (app-specific), không đưa vào stealth.
+        self.claim_cooldown = claim_cooldown
+        self.ad_context_window = ad_context_window
+        self.reward_wait = reward_wait
+        self.no_fill_backoff = no_fill_backoff
+        self.pending_reward_at = 0.0
+        self.no_fill_until = 0.0
 
-    def decide(self, frame) -> Optional[Action]:
-        doubles = self.vision.match(frame, "double")
-        less = self.vision.match(frame, "less")
-        claims = self.vision.match(frame, "claim")
+    def _reset_pending(self) -> None:
+        self.pending_reward_at = 0.0
+        self.no_fill_until = 0.0
+        self.ad_context_until = 0.0
+        self.ad_started_at = 0.0
+
+    def decide(self, frame, foreground: str = "") -> Optional[Action]:
+        now = time.monotonic()
+
+        # Bấm nhận thưởng mà QC không hiện trong reward_wait → SDK đang no-fill;
+        # dừng bấm tiếp một nhịp thay vì spam request.
+        if self.pending_reward_at and now - self.pending_reward_at >= self.reward_wait:
+            self.no_fill_until = max(self.no_fill_until, now + self.no_fill_backoff)
+            self.pending_reward_at = 0.0
+            self._say(
+                f"QC không tải sau {self.reward_wait:.0f}s → "
+                f"tạm dừng nhận thưởng {self.no_fill_backoff:.0f}s"
+            )
+
+        # Chỉ tác động khi FlickJoy (hoặc web ad của nó) đang có focus. Không
+        # bao giờ bấm vào màn hình ai.antigem dù vision có nhận nhầm template.
+        if foreground:
+            is_ad_web = any(
+                key in foreground
+                for key in ("TTFullWebActivity", "Pangle", "bytedance", "OceanEngine")
+            )
+            is_flick = "com.popreels.dramas" in foreground or is_ad_web
+            if not is_flick:
+                # Không tin vision khi focus đang ở app khác: scrcpy có thể
+                # giữ frame cũ của popup trong lúc chuyển màn hình.
+                head = foreground.splitlines()[0] if foreground else ""
+                self._say(f"bỏ qua frame, focus={head[:60]}")
+                return None
+            if is_ad_web:
+                if self._ready("ad", 35.0):
+                    self._mark("ad")
+                    self._reset_pending()
+                    self._say("web ad fullscreen → back()")
+                    return Action("back", reason="web_ad", stealth_kind="ad")
+                return None
+            on_reward = (
+                "TaskGZActivity" in foreground or "congratulation" in foreground
+            )
+        else:
+            on_reward = True
+
+        doubles = self.vision.match(frame, "double") if on_reward else []
+        less = self.vision.match(frame, "less") if on_reward else []
+        claims = self.vision.match(frame, "claim") if on_reward else []
         closes = self.vision.match(frame, "close")
-        closes += [d for d in self.vision.detect_close_heuristic(frame)
-                   if time.monotonic() < self.ad_context_until]
+        closes += [
+            d for d in self.vision.detect_close_heuristic(frame)
+            if now < self.ad_context_until
+        ]
 
         if not (doubles or less or claims or closes):
-            if self.ad_started_at and time.monotonic() - self.ad_started_at > 120:
+            if self.ad_started_at and now - self.ad_started_at > 120:
                 self.ad_started_at = 0.0
                 return Action(kind="restart", reason="ad_stuck")
             return None
 
-        # QC đang mở: chờ nhịp 'ad' (policy áp dụng tối thiểu 35s cho QC thưởng).
+        # QC đang mở: chờ nhịp 'ad' (stealth áp dụng tối thiểu 35s cho QC thưởng).
         if closes:
             close = max(closes, key=lambda d: d.confidence)
             if self._ready("ad", 35.0):
                 self._mark("ad")
-                self.ad_context_until = time.monotonic() + 8.0
-                self.ad_started_at = 0.0
+                self._reset_pending()
+                self.ad_context_until = now + self.ad_context_window
                 return Action(
                     "tap", close.x, close.y, "ad", f"close({close.confidence:.2f})",
                     close.w, close.h,
                 )
-            self.ad_started_at = self.ad_started_at or time.monotonic()
+            self.ad_started_at = self.ad_started_at or now
+            return None
+
+        if now < self.no_fill_until:
             return None
 
         # Popup nhân đôi.
         if doubles:
             double = max(doubles, key=lambda d: d.confidence)
             count = self.double_count
-            if count < self.MAX_DOUBLE and self._ready("claim", 1.5):
+            if count < self.MAX_DOUBLE and self._ready("claim", self.claim_cooldown):
                 self._mark("claim")
                 self.double_count = count + 1
-                self.ad_context_until = time.monotonic() + 8.0
-                self.ad_started_at = time.monotonic()
+                self.pending_reward_at = now
+                self.ad_context_until = now + self.ad_context_window
+                self.ad_started_at = now
                 return Action(
                     "tap", double.x, double.y, "claim",
                     f"double({count + 1}/{self.MAX_DOUBLE})", double.w, double.h,
@@ -108,18 +175,28 @@ class FlickJoyStrategy(BaseStrategy):
 
         if less:
             button = max(less, key=lambda d: d.confidence)
-            if self._ready("claim", 1.5):
-                self._mark("claim")
+            # Đang chờ QC sau NHÂN ĐÔI: tuyệt đối không bấm "Nhận ít hơn"
+            # (nút này cũng có thể trigger request quảng cáo, bấm thêm chỉ làm
+            # spam request và giữ popup lại).
+            if self.pending_reward_at:
+                return None
+            # Mỗi task chỉ bấm "Nhận ít hơn" 1 lần; nếu popup vẫn đứng yên
+            # nghĩa là QC no-fill → nghỉ dài thay vì bấm lặp.
+            if self._ready("less", self.no_fill_backoff):
+                self._mark("less")
                 self.double_count = 0
+                self.pending_reward_at = 0.0
+                self.no_fill_until = now + self.no_fill_backoff
                 self.ad_context_until = 0.0
                 self.ad_started_at = 0.0
                 return Action("tap", button.x, button.y, "claim", "less", button.w, button.h)
 
-        if claims and self._ready("claim", 2.0):
+        if claims and self._ready("claim", self.claim_cooldown):
             button = max(claims, key=lambda d: d.confidence)
             self._mark("claim")
-            self.ad_context_until = time.monotonic() + 8.0
-            self.ad_started_at = time.monotonic()
+            self.pending_reward_at = now
+            self.ad_context_until = now + self.ad_context_window
+            self.ad_started_at = now
             return Action("tap", button.x, button.y, "claim", "claim", button.w, button.h)
 
         return None
@@ -132,7 +209,7 @@ class GameStrategy(BaseStrategy):
         super().__init__(vision, debug)
         self.last_ball_at = 0.0
 
-    def decide(self, frame) -> Optional[Action]:
+    def decide(self, frame, foreground: str = "") -> Optional[Action]:
         closes = self.vision.match(frame, "close")
         claims = self.vision.match(frame, "claim") + self.vision.match(frame, "reward")
         closes += self.vision.detect_close_heuristic(frame)

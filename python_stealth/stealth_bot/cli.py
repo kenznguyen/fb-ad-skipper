@@ -28,6 +28,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bitrate", type=int, default=2_000_000)
     parser.add_argument("--fps", type=int, default=24)
     parser.add_argument("--interval", type=float, default=0.08, help="chu kỳ quét frame (giây)")
+    parser.add_argument(
+        "--claim-cooldown", type=float, default=40.0,
+        help="nghỉ tối thiểu giữa 2 lần bấm nhận thưởng/nhân đôi (giây)",
+    )
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
     parser.add_argument("--dry-run", action="store_true", help="chỉ log, không bấm")
@@ -73,13 +77,15 @@ def main(argv=None) -> int:
     policy.screen = (client.width, client.height)
 
     strategy = (
-        FlickJoyStrategy(vision, args.debug)
+        FlickJoyStrategy(vision, args.debug, claim_cooldown=args.claim_cooldown)
         if args.target == "flickjoy"
         else GameStrategy(vision, args.debug)
     )
 
     started = time.monotonic()
     saved = False
+    foreground = ""
+    next_fg_check = 0.0
     try:
         while True:
             frame = client.latest_frame()
@@ -93,7 +99,19 @@ def main(argv=None) -> int:
                 saved = True
                 break
 
-            action = strategy.decide(frame)
+            # dumpsys window khá nặng: chỉ hỏi mỗi giây, đủ để gate theo activity.
+            if time.monotonic() >= next_fg_check:
+                try:
+                    foreground = adb.foreground()
+                    if args.target == "flickjoy" and "com.popreels.dramas" not in foreground:
+                        visible = adb.visible_windows("com.popreels.dramas")
+                        if visible:
+                            foreground += "\n" + visible
+                except Exception:
+                    foreground = ""
+                next_fg_check = time.monotonic() + 1.0
+
+            action = strategy.decide(frame, foreground)
             if action is not None:
                 print(
                     f"[bot] {time.strftime('%H:%M:%S')} {action.kind} "
@@ -104,6 +122,11 @@ def main(argv=None) -> int:
                         adb.force_stop(PACKAGES[args.target])
                         adb.start_app(PACKAGES[args.target])
                     strategy.note_result(action, True)
+                elif action.kind == "back":
+                    policy.wait_for(action.stealth_kind)
+                    ok = client.back() if not args.dry_run else True
+                    policy.note(action.stealth_kind, ok)
+                    strategy.note_result(action, ok)
                 else:
                     policy.wait_for(action.stealth_kind)
                     x, y = policy.jitter(action.x, action.y, action.w, action.h)
