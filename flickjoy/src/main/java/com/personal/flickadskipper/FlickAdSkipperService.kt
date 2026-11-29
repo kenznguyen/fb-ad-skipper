@@ -708,8 +708,9 @@ class FlickAdSkipperService : AccessibilityService() {
         val r = Rect()
         node.getBoundsInScreen(r)
         if (r.width() > 0 && r.height() > 0) {
-            val p = stealth.interaction.randomPointInRect(r)
-            val spec = stealth.interaction.shapeTap(p.first, p.second, r)
+            val b = com.personal.stealth.InteractionControl.TapBounds(r.left, r.top, r.right, r.bottom)
+            val p = stealth.interaction.randomPointInRect(b)
+            val spec = stealth.interaction.shapeTap(p.first, p.second, b)
             if (dispatchTap(spec)) return true
         }
         return try {
@@ -725,8 +726,8 @@ class FlickAdSkipperService : AccessibilityService() {
     private fun dispatchTap(spec: TapSpec): Boolean {
         val path = android.graphics.Path().apply {
             moveTo(spec.x.toFloat(), spec.y.toFloat())
-            if (spec.driftX != 0 || spec.driftY != 0) {
-                lineTo((spec.x + spec.driftX).toFloat(), (spec.y + spec.driftY).toFloat())
+            if (spec.hasDrift) {
+                lineTo(spec.endX.toFloat(), spec.endY.toFloat())
             }
         }
         val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
