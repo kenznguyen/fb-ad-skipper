@@ -96,8 +96,14 @@ class FlickAdSkipperService : AccessibilityService() {
     private fun randBetween(min: Long, max: Long): Long =
         if (max <= min) min else min + (Math.random() * (max - min + 1)).toLong()
 
-    private fun nextTickGap() = randBetween(600, 1000)
-    private fun nextClickGap() = randBetween(900, 1800)
+    private fun nextTickGap(): Long {
+        val base = randBetween(600, 1000)
+        return base + if (Math.random() < 0.12) randBetween(200, 700) else 0L
+    }
+    private fun nextClickGap(): Long {
+        val base = randBetween(900, 1800)
+        return base + if (Math.random() < 0.12) randBetween(200, 800) else 0L
+    }
     private fun nextClaimGap() = randBetween(3500, 6000)
     private fun nextBackGap() = randBetween(1300, 2600)
     private fun nextDenyGap() = randBetween(2200, 4300)
@@ -355,7 +361,8 @@ class FlickAdSkipperService : AccessibilityService() {
                 val keyCooldown = if (id.endsWith("mTVPlayAd")) 45_000L else 15_000L
                 if (key == lastTaskClaimKey && now - lastTaskClaimTime < keyCooldown) continue
                 if (tapNode(node)) {
-                    nextTaskClaimAt = now + randBetween(2000, 4000)
+                    nextTaskClaimAt = now + randBetween(2000, 4000) +
+                            if (Math.random() < 0.15) randBetween(500, 1500) else 0L
                     lastTaskClaimKey = key
                     lastTaskClaimTime = now
                     // Nút nhận có thể mở ngay QC — ghi nhận ngữ cảnh.
@@ -379,6 +386,8 @@ class FlickAdSkipperService : AccessibilityService() {
 
     private fun tick() {
         if (!isRunning || !isEnabled()) return
+        // Đôi khi bỏ qua một nhịp để phá chu kỳ đều đặn của máy.
+        if (Math.random() < 0.07) return
         val now = System.currentTimeMillis()
         val root = safeRoot() ?: return
         try {
@@ -450,7 +459,8 @@ class FlickAdSkipperService : AccessibilityService() {
     private fun processFlick(root: AccessibilityNodeInfo, cls: String?, now: Long) {
         if (restarting) return
         if (!canProcess(now)) return
-        nextProcessAt = now + randBetween(350, 800)
+        nextProcessAt = now + randBetween(350, 800) +
+                if (Math.random() < 0.10) randBetween(300, 900) else 0L
 
         val adWindow = isAdWindow(cls, root)
         if (adWindow) {
@@ -502,7 +512,8 @@ class FlickAdSkipperService : AccessibilityService() {
         if (close != null && now >= nextClickAt) {
             if (!isCtaNode(close)) {
                 if (tapNode(close)) {
-                    nextClickAt = now + nextClickGap()
+                    nextClickAt = now + nextClickGap() +
+                            if (Math.random() < 0.10) randBetween(150, 600) else 0L
                     pendingAdCloseAt = now
                     log("Đã bấm đóng QC FlickJoy")
                     return
@@ -650,7 +661,8 @@ class FlickAdSkipperService : AccessibilityService() {
         val r = Rect()
         node.getBoundsInScreen(r)
         if (r.width() > 0 && r.height() > 0) {
-            if (dispatchTap(r.centerX(), r.centerY())) return true
+            val p = randomPointInRect(r)
+            if (dispatchTap(p.first, p.second, r)) return true
         }
         return try {
             node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -659,15 +671,57 @@ class FlickAdSkipperService : AccessibilityService() {
         }
     }
 
-    private fun dispatchTap(x: Int, y: Int): Boolean {
-        val jx = x + (-4..4).random()
-        val jy = y + (-4..4).random()
-        val start = android.os.SystemClock.uptimeMillis() + randBetween(0, 40)
-        val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(
-            android.graphics.Path().apply { moveTo(jx.toFloat(), jy.toFloat()) },
-            start,
-            randBetween(50, 100)
-        )
+    /** Chọn điểm không phải lúc nào cũng center, nằm trong vùng trung tâm. */
+    private fun randomPointInRect(r: Rect): Pair<Int, Int> {
+        if (r.width() <= 4 || r.height() <= 4) return Pair(r.centerX(), r.centerY())
+        val insetX = (r.width() * 0.22).toInt().coerceIn(0, r.width() / 2 - 1)
+        val insetY = (r.height() * 0.22).toInt().coerceIn(0, r.height() / 2 - 1)
+        val minX = r.left + insetX
+        val maxX = (r.right - insetX - 1).coerceAtLeast(minX)
+        val minY = r.top + insetY
+        val maxY = (r.bottom - insetY - 1).coerceAtLeast(minY)
+        val x = randBetween(minX.toLong(), maxX.toLong()).toInt()
+        val y = randBetween(minY.toLong(), maxY.toLong()).toInt()
+        return Pair(x, y)
+    }
+
+    private fun clampInt(v: Int, lo: Int, hi: Int): Int =
+        if (v < lo) lo else if (v > hi) hi else v
+
+    /**
+     * Gesture có ngẫu nhiên nhẹ: jitter, start delay, duration, và đôi khi
+     * một drift ngắn, không phải luôn một điểm/ nhịp cố định.
+     */
+    private fun dispatchTap(x: Int, y: Int, bounds: Rect? = null): Boolean {
+        val jitter = randBetween(6, 9).toInt() // jitter ±6..9px
+        var jx = x + (-jitter..jitter).random()
+        var jy = y + (-jitter..jitter).random()
+        val hasDrift = Math.random() < 0.30
+        val dx = if (hasDrift) (-4..4).random() else 0
+        val dy = if (hasDrift) (-4..4).random() else 0
+
+        bounds?.let {
+            if (it.width() > 0 && it.height() > 0) {
+                jx = clampInt(jx, it.left, (it.right - 1).coerceAtLeast(it.left))
+                jy = clampInt(jy, it.top, (it.bottom - 1).coerceAtLeast(it.top))
+            }
+        }
+        var ex = jx + dx
+        var ey = jy + dy
+        bounds?.let {
+            if (it.width() > 0 && it.height() > 0) {
+                ex = clampInt(ex, it.left, (it.right - 1).coerceAtLeast(it.left))
+                ey = clampInt(ey, it.top, (it.bottom - 1).coerceAtLeast(it.top))
+            }
+        }
+
+        val start = android.os.SystemClock.uptimeMillis() + randBetween(0, 60)
+        val duration = randBetween(55, 115)
+        val path = android.graphics.Path().apply {
+            moveTo(jx.toFloat(), jy.toFloat())
+            if (hasDrift) lineTo(ex.toFloat(), ey.toFloat())
+        }
+        val stroke = android.accessibilityservice.GestureDescription.StrokeDescription(path, start, duration)
         return try {
             dispatchGesture(
                 android.accessibilityservice.GestureDescription.Builder()
