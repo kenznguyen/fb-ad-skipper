@@ -200,9 +200,11 @@ class RemoteControlService : Service() {
         }
 
         try {
+            // Android 14+: phải là foreground service loại mediaProjection
+            // TRƯỚC khi gọi getMediaProjection(), nếu không hệ thống từ chối.
+            startForegroundNotification()
             val pm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = pm.getMediaProjection(resultCode, data)
-            startForegroundNotification()
             startCapture()
             startHttpServer()
             val port = prefs.getInt(KEY_PORT, DEFAULT_PORT)
