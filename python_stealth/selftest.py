@@ -99,6 +99,7 @@ def check_cli_defaults() -> None:
     assert args.no_fill_limit == 3, args.no_fill_limit
     assert args.no_fill_long_backoff == 300.0, args.no_fill_long_backoff
     assert args.reward_wait is None, args.reward_wait
+    assert args.skip_after is None, args.skip_after
     assert args.templates is None, args.templates
     assert PACKAGES["storyblast"] == "com.story.blast.video.play", PACKAGES
     assert TARGET_TEMPLATES["storyblast"] == "templates/storyblast", TARGET_TEMPLATES
@@ -134,6 +135,40 @@ def check_storyblast_gate() -> None:
     assert story.decide(None, "com.story.blast.video.play/com.story.blast.video.play.MainActivity") is None
     assert story.pending_reward_at == 0.0, "QC đóng xong nhưng không reset pending"
     print("✓ StoryBlast chờ AppLovin tự đóng, không báo no-fill nhầm")
+
+
+def check_storyblast_skip_flow() -> None:
+    class ClosingVision:
+        def match(self, frame, kind):
+            if kind == "close":
+                return [Detection("close", 420, 80, 40, 40, 0.9)]
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    story = StoryBlastStrategy(
+        ClosingVision(),  # type: ignore[arg-type]
+        claim_cooldown=999.0,
+        skip_after=0.0,
+        store_back_delay=2.0,
+    )
+    ad = "com.story.blast.video.play/com.applovin.adview.AppLovinFullscreenActivity"
+    store = "com.android.vending/com.google.android.finsky.activities.MainActivity"
+
+    skip = story.decide(None, ad)
+    assert skip is not None and skip.reason == "passive_skip", skip
+    assert skip.x < 100 and skip.y < 150, (skip.x, skip.y)
+
+    assert story.decide(None, store) is None  # chờ store kịp mở
+    story._store_at = time.monotonic() - 3.0
+    back = story.decide(None, store)
+    assert back is not None and back.kind == "back", back
+
+    story.last_action_at["ad"] = time.monotonic() - 4.0
+    close = story.decide(None, ad)
+    assert close is not None and close.reason == "close_after_store", close
+    print("✓ StoryBlast skip 2/2 → CH Play → back → nút đóng hiện ra")
 
 
 def check_no_fill_circuit_breaker() -> None:
@@ -185,6 +220,7 @@ def main() -> int:
     check_size_aware_jitter()
     check_cli_defaults()
     check_storyblast_gate()
+    check_storyblast_skip_flow()
     check_no_fill_circuit_breaker()
     check_display_size_parse()
     check_scaled_size()

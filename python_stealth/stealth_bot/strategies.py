@@ -274,13 +274,103 @@ class StoryBlastStrategy(FlickJoyStrategy):
     PACKAGE = "com.story.blast.video.play"
     PASSIVE_AD_ACTIVITIES = ("AppLovinFullscreenActivity",)
     REWARD_WAIT = 120.0  # playable chạy ~95s rồi tự đóng
+    STORE_ACTIVITIES = ("com.android.vending", "com.google.android.finsky")
+    # Skip hiện ở góc trái trên khi playable sang trang 2/2 và hết countdown.
+    # Tỷ lệ tính theo frame scrcpy (480x1066), tương đương ~(81,180)/1080x2400.
+    SKIP_X_RATIO = 0.075
+    SKIP_Y_RATIO = 0.075
+    SKIP_AFTER = 75.0  # thời điểm dự kiến hết countdown trang 2/2
 
     def __init__(self, vision: Vision, debug: bool = False, **kwargs):
         kwargs.setdefault("package", self.PACKAGE)
         kwargs.setdefault("reward_activity_keys", ())
         kwargs.setdefault("passive_ad_activity_keys", self.PASSIVE_AD_ACTIVITIES)
         kwargs.setdefault("reward_wait", self.REWARD_WAIT)
+        self.store_activity_keys = kwargs.pop(
+            "store_activity_keys", self.STORE_ACTIVITIES
+        )
+        self.skip_after = kwargs.pop("skip_after", self.SKIP_AFTER)
+        self.skip_x_ratio = kwargs.pop("skip_x_ratio", self.SKIP_X_RATIO)
+        self.skip_y_ratio = kwargs.pop("skip_y_ratio", self.SKIP_Y_RATIO)
+        self.store_back_delay = kwargs.pop("store_back_delay", 5.0)
+        self.skip_retry_interval = kwargs.pop("skip_retry_interval", 10.0)
+        self.max_skip_retries = kwargs.pop("max_skip_retries", 3)
         super().__init__(vision, debug, **kwargs)
+        self._passive_started_at = 0.0
+        self._skip_retries = 0
+        self._store_seen = False
+        self._store_at = 0.0
+
+    def decide(self, frame, foreground: str = "") -> Optional[Action]:
+        now = time.monotonic()
+        in_ad = bool(foreground) and any(
+            key in foreground for key in self.passive_ad_activity_keys
+        )
+        in_store = bool(foreground) and any(
+            key in foreground for key in self.store_activity_keys
+        )
+
+        # Skip góc trái đẩy sang CH Play. Không bấm gì trên store; chỉ back()
+        # sau khi trang store kịp mở để quay lại đúng trang quảng cáo.
+        if in_store:
+            if not self._store_seen:
+                self._store_seen = True
+                self._store_at = now
+                self._say("skip → CH Play → chờ back()")
+            if now - self._store_at >= self.store_back_delay and self._ready(
+                "ad", 3.0
+            ):
+                self._mark("ad")
+                return Action("back", reason="store_back", stealth_kind="ad")
+            return None
+
+        if in_ad:
+            # Giữ base strategy đồng bộ trạng thái QC/no-fill trong lúc ad chạy.
+            super().decide(frame, foreground)
+
+            if self._store_seen:
+                # Về lại trang quảng cáo: lúc này nút đóng mới hiện ra.
+                self.ad_context_until = now + self.ad_context_window
+                closes = list(self.vision.match(frame, "close"))
+                if frame is not None:
+                    closes += self.vision.detect_close_heuristic(frame)
+                if closes and self._ready("ad", 3.0):
+                    close = max(closes, key=lambda d: d.confidence)
+                    self._mark("ad")
+                    self._store_seen = False
+                    self._skip_retries = self.max_skip_retries
+                    return Action(
+                        "tap", close.x, close.y, "ad", "close_after_store",
+                        close.w, close.h,
+                    )
+                return None
+
+            if not self._passive_started_at:
+                self._passive_started_at = now
+                self._skip_retries = 0
+
+            if (
+                now - self._passive_started_at >= self.skip_after
+                and self._skip_retries < self.max_skip_retries
+                and self._ready("passive_skip", self.skip_retry_interval)
+            ):
+                self._mark("passive_skip")
+                self._skip_retries += 1
+                h, w = frame.shape[:2] if frame is not None else (1066, 480)
+                x, y = int(w * self.skip_x_ratio), int(h * self.skip_y_ratio)
+                self._say(f"AppLovin 2/2 → skip góc trái ({x},{y})")
+                return Action(
+                    "tap", x, y, "ad", "passive_skip", 40, 40
+                )
+            return None
+
+        # Rời khỏi quảng cáo về app: reward đã được cộng, reset no-fill.
+        if self._store_seen:
+            self._store_seen = False
+            self.ad_context_until = now + self.ad_context_window
+        self._passive_started_at = 0.0
+        self._skip_retries = 0
+        return super().decide(frame, foreground)
 
 
 class GameStrategy(BaseStrategy):

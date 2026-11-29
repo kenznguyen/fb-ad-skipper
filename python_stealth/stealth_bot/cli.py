@@ -57,6 +57,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--reward-wait", type=float, default=None,
         help="sau N giây không thấy QC thì coi là no-fill (mặc định theo target)",
     )
+    parser.add_argument(
+        "--skip-after", type=float, default=None,
+        help="StoryBlast: bấm skip góc trái sau N giây trong QC (mặc định: 75)",
+    )
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
     parser.add_argument("--dry-run", action="store_true", help="chỉ log, không bấm")
@@ -103,6 +107,7 @@ def main(argv=None) -> int:
     policy.screen = (client.width, client.height)
 
     reward_kwargs = {} if args.reward_wait is None else {"reward_wait": args.reward_wait}
+    story_kwargs = {} if args.skip_after is None else {"skip_after": args.skip_after}
     if args.target == "flickjoy":
         strategy = FlickJoyStrategy(
             vision,
@@ -120,6 +125,7 @@ def main(argv=None) -> int:
             no_fill_limit=args.no_fill_limit,
             no_fill_long_backoff=args.no_fill_long_backoff,
             **reward_kwargs,
+            **story_kwargs,
         )
     else:
         strategy = GameStrategy(vision, args.debug)
@@ -138,7 +144,7 @@ def main(argv=None) -> int:
             if args.snapshot and not saved:
                 # Frame đầu sau khi decoder khởi động thường vẫn đen; đợi frame
                 # có nội dung thật để ảnh cắt template không bị hỏng.
-                if int(frame.max()) < 30 and time.monotonic() - started < 10:
+                if float(frame.mean()) < 8 and time.monotonic() - started < 10:
                     time.sleep(0.1)
                     continue
                 imwrite(args.snapshot, frame)
