@@ -23,7 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--target", choices=("flickjoy", "game"), default="flickjoy")
     parser.add_argument("--serial", default=None, help="adb serial, ví dụ localhost:39771")
     parser.add_argument("--templates", default="templates", help="thư mục ảnh mẫu (tên file = kind)")
-    parser.add_argument("--threshold", type=float, default=0.82)
+    parser.add_argument("--threshold", type=float, default=0.78)
     parser.add_argument("--max-size", type=int, default=960)
     parser.add_argument("--bitrate", type=int, default=2_000_000)
     parser.add_argument("--fps", type=int, default=24)
@@ -128,8 +128,14 @@ def main(argv=None) -> int:
         if args.restore_focus and not args.snapshot:
             try:
                 adb.shell(f"am start -n {args.restore_component}", timeout=15)
-                focus = adb.foreground()
                 package = args.restore_component.split("/", 1)[0]
+                focus = ""
+                # am start trả về trước khi window mới có mCurrentFocus hợp lệ.
+                for _ in range(8):
+                    focus = adb.foreground()
+                    if package in focus:
+                        break
+                    time.sleep(0.5)
                 if package in focus:
                     print(f"[bot] focus lại: {args.restore_component}")
                 else:

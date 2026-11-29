@@ -45,7 +45,9 @@ def _gray(image: Array) -> Array:
 
 
 def _integral(image: Array) -> Array:
-    padded = np.pad(image, ((1, 0), (1, 0)), mode="constant")
+    # float32 mất chính xác khi trừ sum_i2 - sum_i^2/n trên frame lớn,
+    # làm variance âm/mẫu số quá nhỏ và NCC vượt 1.
+    padded = np.pad(image.astype(np.float64), ((1, 0), (1, 0)), mode="constant")
     return padded.cumsum(axis=0).cumsum(axis=1)
 
 
@@ -64,6 +66,7 @@ def _ncc(
     frame_fft: Optional[Array] = None,
     frame_integral: Optional[Array] = None,
     frame_sq_integral: Optional[Array] = None,
+    fft_shape: Optional[Tuple[int, int]] = None,
 ) -> Array:
     """Normalized cross-correlation cho mọi vị trí template nằm trong frame.
 
@@ -89,18 +92,25 @@ def _ncc(
     if var_t <= 1e-6:
         return np.zeros((fh - h + 1, fw - w + 1), dtype=np.float32)
 
-    # Tương quan chéo bằng FFT: kết quả[y, x] = sum(frame[y:y+h, x:x+w] * template).
-    fft = frame_fft if frame_fft is not None else np.fft.rfft2(frame, s=(fh, fw))
+    # Tương quan chéo bằng FFT. Kích thước FFT phải >= fh+h-1, fw+w-1 nếu
+    # không kết quả bị quấn vòng (wrap-around) và confidence có thể vượt 1.
+    if fft_shape is None:
+        fft_shape = (fh + h - 1, fw + w - 1)
+    if frame_fft is None:
+        frame_fft = np.fft.rfft2(frame, s=fft_shape)
+    # frame_fft được tính cho template lớn nhất; template nhỏ hơn phải đệm
+    # lên cùng fft_shape mới nhân được với nhau.
     corr = np.fft.irfft2(
-        fft * np.conj(np.fft.rfft2(template, s=(fh, fw))),
-        s=(fh, fw),
-    )[: fh - h + 1, : fw - w + 1]
+        frame_fft * np.conj(np.fft.rfft2(template, s=fft_shape)),
+        s=fft_shape,
+    )[: fh - h + 1, : fw - w + 1].astype(np.float64)
 
     numerator = corr - sum_i * mean_t
     var_i = np.maximum(sum_i2 - sum_i * sum_i / count, 0.0)
     denom = np.sqrt(var_i * var_t)
     result = np.divide(numerator, denom, out=np.zeros_like(numerator), where=denom > 1e-6)
-    return result.astype(np.float32)
+    # NCC đúng luôn nằm trong [-1, 1]; clamp để chặn sai số FFT/integral.
+    return np.clip(result, -1.0, 1.0).astype(np.float32)
 
 
 def _erode(mask: Array) -> Array:
@@ -212,8 +222,21 @@ class Vision:
         limit = threshold if threshold is not None else self.threshold
         gray = _gray(frame)
         fh, fw = gray.shape
-        # Tính một lần cho mọi template trong frame này.
-        frame_fft = np.fft.rfft2(gray, s=(fh, fw))
+        # Tính một lần cho mọi template/scale trong frame này. Kích thước FFT
+        # phải đủ lớn cho template lớn nhất để tránh quấn vòng tương quan.
+        scaled = [
+            (int(t.shape[0] * s), int(t.shape[1] * s))
+            for t in templates
+            for s in self.SCALES
+        ]
+        scaled = [(th, tw) for th, tw in scaled if 8 <= th <= fh and 8 <= tw <= fw]
+        if not scaled:
+            return []
+        fft_shape = (
+            fh + max(th for th, _ in scaled) - 1,
+            fw + max(tw for _, tw in scaled) - 1,
+        )
+        frame_fft = np.fft.rfft2(gray, s=fft_shape)
         frame_integral = _integral(gray)
         frame_sq_integral = _integral(gray * gray)
         found: List[Detection] = []
@@ -228,7 +251,10 @@ class Vision:
                     Image.fromarray(template.astype(np.uint8)).resize((sw, sh), Image.Resampling.BILINEAR),
                     dtype=np.float32,
                 )
-                scores = _ncc(gray, resized, frame_fft, frame_integral, frame_sq_integral)
+                scores = _ncc(
+                    gray, resized, frame_fft, frame_integral, frame_sq_integral,
+                    fft_shape=fft_shape,
+                )
                 flat = int(np.argmax(scores))
                 max_val = float(scores.flat[flat])
                 if max_val >= limit:

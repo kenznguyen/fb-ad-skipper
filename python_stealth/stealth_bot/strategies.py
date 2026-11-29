@@ -44,6 +44,9 @@ class BaseStrategy:
     def note_result(self, action: Action, success: bool) -> None:
         if not success:
             self.last_action_at[action.reason] = 0.0
+            # Tap hỏng không được tính vào quota NHÂN ĐÔI của task.
+            if isinstance(self, FlickJoyStrategy) and action.reason.startswith("double("):
+                self.double_count = max(0, self.double_count - 1)
             self._say(f"thất bại: {action.reason}")
 
 
@@ -54,7 +57,9 @@ class FlickJoyStrategy(BaseStrategy):
 
     def __init__(self, vision: Vision, debug: bool = False):
         super().__init__(vision, debug)
-        self.double_counts: dict[tuple[int, int], int] = {}
+        # Một task = một popup; đếm chung cho mọi biến thể template của nút
+        # doubleCashBt ("NHÂN ĐÔI"/"NHẬN TẤT CẢ") và reset khi bấm "Nhận ít hơn".
+        self.double_count = 0
         self.ad_started_at = 0.0
 
     def decide(self, frame) -> Optional[Action]:
@@ -88,11 +93,10 @@ class FlickJoyStrategy(BaseStrategy):
         # Popup nhân đôi.
         if doubles:
             double = max(doubles, key=lambda d: d.confidence)
-            key = (double.x // 120, double.y // 120)
-            count = self.double_counts.get(key, 0)
+            count = self.double_count
             if count < self.MAX_DOUBLE and self._ready("claim", 1.5):
                 self._mark("claim")
-                self.double_counts[key] = count + 1
+                self.double_count = count + 1
                 self.ad_context_until = time.monotonic() + 8.0
                 self.ad_started_at = time.monotonic()
                 return Action(
@@ -106,7 +110,7 @@ class FlickJoyStrategy(BaseStrategy):
             button = max(less, key=lambda d: d.confidence)
             if self._ready("claim", 1.5):
                 self._mark("claim")
-                self.double_counts.clear()
+                self.double_count = 0
                 self.ad_context_until = 0.0
                 self.ad_started_at = 0.0
                 return Action("tap", button.x, button.y, "claim", "less", button.w, button.h)

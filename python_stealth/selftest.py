@@ -51,6 +51,30 @@ def check_ncc() -> None:
     print(f"✓ NCC detect tại ({best.x},{best.y}), confidence={best.confidence:.3f}")
 
 
+def check_ncc_no_wraparound() -> None:
+    """FFT quấn vòng đã từng cho confidence 1.46 và tap nhầm nút close."""
+    rng = np.random.default_rng(19)
+    template = rng.integers(0, 256, size=(40, 90, 3), dtype=np.uint8)
+    frame = rng.integers(0, 256, size=(300, 240, 3), dtype=np.uint8)
+    frame[20:60, 30:120] = template[..., ::-1]
+    frame[200:240, 120:210] = template[..., ::-1]
+
+    with tempfile.TemporaryDirectory() as folder:
+        vision = Vision(folder, threshold=0.5)
+        vision.templates["repeat"] = [template[..., ::-1].copy()]
+        detections = vision.match(frame, "repeat")
+
+    assert detections, "không detect được template lặp"
+    assert all(d.confidence <= 1.001 for d in detections), detections
+    best = max(detections, key=lambda d: d.confidence)
+    assert (
+        abs(best.x - 75) <= 2 and abs(best.y - 40) <= 2
+    ) or (
+        abs(best.x - 165) <= 2 and abs(best.y - 220) <= 2
+    ), best
+    print(f"✓ NCC không quấn vòng, confidence≤1 (best={best.confidence:.3f})")
+
+
 def check_size_aware_jitter() -> None:
     random.seed(11)
     config = StealthConfig(jitter_px=8)
@@ -84,6 +108,7 @@ def check_scaled_size() -> None:
 def main() -> int:
     check_template_groups()
     check_ncc()
+    check_ncc_no_wraparound()
     check_size_aware_jitter()
     check_display_size_parse()
     check_scaled_size()
