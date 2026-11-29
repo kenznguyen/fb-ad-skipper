@@ -507,7 +507,7 @@ class FlickAdSkipperService : AccessibilityService() {
         if (restarting) return
         if (!canProcess(now)) return
         nextProcessAt = now + randBetween(350, 800) +
-                if (Math.random() < 0.10) randBetween(300, 900) else 0L
+                stealth.timing.randomExtra(300, 900, 0.10)
 
         val adWindow = isAdWindow(cls, root)
         if (adWindow) {
@@ -560,7 +560,7 @@ class FlickAdSkipperService : AccessibilityService() {
             if (!isCtaNode(close)) {
                 if (tapNode(close)) {
                     nextClickAt = now + nextClickGap() +
-                            if (Math.random() < 0.10) randBetween(150, 600) else 0L
+                            stealth.timing.randomExtra(150, 600, 0.10)
                     pendingAdCloseAt = now
                     log("Đã bấm đóng QC FlickJoy")
                     return
