@@ -283,6 +283,97 @@ class AdSkipperService : AccessibilityService() {
     // Nút Chơi/Bắt đầu/Tiếp tục
     private var nextStartAllowedAt = 0L
 
+    // ---------------------------------------------------------------------
+    // Phiên chơi: chỉ thao tác khi đang có phiên chơi thật. AD_CONTEXT vẫn là
+    // một phần của phiên (đang xem QC), RESTARTING là trạng thái trung gian.
+    // ---------------------------------------------------------------------
+    private enum class GamePhase {
+        IDLE,
+        GAME_SESSION_ACTIVE,
+        AD_CONTEXT,
+        RESTARTING
+    }
+
+    private var gamePhase = GamePhase.IDLE
+
+    /**
+     * Mốc "service tự nhìn thấy quảng cáo trên game". Chỉ các sự kiện ngay sau
+     * đó (bị đẩy sang app ngoài, hộp thoại hệ thống hỏi mở app) mới được coi là
+     * do quảng cáo gây ra. Không đoán chỉ dựa vào package đang foreground.
+     */
+    private var adContextUntil = 0L
+    private var adContextOwner: String? = null
+    private val AD_CONTEXT_WINDOW_MS = 20_000L
+
+    // Log chẩn đoán bị bỏ qua (giới hạn 10s/lần).
+    private var nextAdContextSkipLogAt = 0L
+
+    private fun isGameSessionLive(): Boolean =
+        gamePhase == GamePhase.GAME_SESSION_ACTIVE || gamePhase == GamePhase.AD_CONTEXT
+
+    private fun clearAdContext() {
+        adContextUntil = 0L
+        adContextOwner = null
+    }
+
+    /** Ghi nhận ngữ cảnh QC đáng tin cậy (service tự nhìn thấy QC trong game). */
+    private fun noteAdContext(now: Long, pkg: String?) {
+        val owner = pkg ?: lastTrackedApp
+        if (!FRUIT_BLAST_PACKAGES.contains(owner.orEmpty())) return
+        adContextUntil = now + AD_CONTEXT_WINDOW_MS
+        adContextOwner = owner
+        if (gamePhase != GamePhase.RESTARTING) gamePhase = GamePhase.AD_CONTEXT
+    }
+
+    /**
+     * Có bằng chứng gần đây cho thấy sự kiện ngoài/hộp thoại hệ thống là hậu
+     * quả của quảng cáo hay không.
+     */
+    private fun hasReliableAdContext(now: Long): Boolean {
+        if (!isGameSessionLive()) return false
+        if (now < adContextUntil &&
+            FRUIT_BLAST_PACKAGES.contains(adContextOwner.orEmpty())
+        ) return true
+        if (pendingAdCloseTime > 0 &&
+            now - pendingAdCloseTime <= AD_CLOSE_CONFIRM_TIMEOUT_MS
+        ) return true
+        if (rewardWaitSeconds > 0 && rewardWaitUntil > 0 &&
+            now <= rewardWaitUntil + 3000L
+        ) return true
+        return false
+    }
+
+    /** Xác nhận phiên chơi khi game lên foreground. */
+    private fun activateGameSession(pkg: String, now: Long) {
+        if (gamePhase == GamePhase.RESTARTING) return
+        val newSession = !isGameSessionLive()
+        if (newSession) {
+            Log.i(TAG, "Bắt đầu phiên chơi: $pkg")
+            externalBurstCount = 0
+            externalBurstStartTime = 0L
+        }
+        gamePhase = GamePhase.GAME_SESSION_ACTIVE
+        lastTrackedApp = pkg
+        lastTrackedAppTime = now
+    }
+
+    /** Kết thúc phiên chơi: người dùng rời game / service dừng / restart. */
+    private fun deactivateGameSession(reason: String) {
+        if (gamePhase == GamePhase.IDLE) return
+        Log.i(TAG, "Kết thúc phiên chơi ($reason)")
+        gamePhase = GamePhase.IDLE
+        clearAdContext()
+        externalBurstCount = 0
+        externalBurstStartTime = 0L
+        onGameBoard = false
+    }
+
+    private fun logSkippedWithoutAdContext(kind: String, now: Long) {
+        if (now < nextAdContextSkipLogAt) return
+        nextAdContextSkipLogAt = now + 10_000L
+        Log.d(TAG, "Bỏ qua $kind: không có ngữ cảnh quảng cáo đáng tin cậy")
+    }
+
     private val tickRunnable = object : Runnable {
         override fun run() {
             try {
@@ -298,6 +389,8 @@ class AdSkipperService : AccessibilityService() {
         super.onCreate()
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         isRunning = true
+        gamePhase = GamePhase.IDLE
+        clearAdContext()
         lastProgressTime = System.currentTimeMillis()
         Log.i(TAG, "AdSkipperService đã khởi động")
     }
@@ -305,6 +398,7 @@ class AdSkipperService : AccessibilityService() {
     override fun onDestroy() {
         super.onDestroy()
         isRunning = false
+        deactivateGameSession("service dừng")
         screenshotGeneration++
         resetRestartState()
         handler.removeCallbacksAndMessages(null)
@@ -335,6 +429,8 @@ class AdSkipperService : AccessibilityService() {
         serviceInfo = info
 
         isRunning = true
+        gamePhase = GamePhase.IDLE
+        clearAdContext()
         resetRestartState()
         lastProgressTime = System.currentTimeMillis()
         handler.removeCallbacks(tickRunnable)
@@ -496,6 +592,7 @@ class AdSkipperService : AccessibilityService() {
         if (isIgnorablePackage(pkg)) return
 
         if (FRUIT_BLAST_PACKAGES.contains(pkg)) {
+            activateGameSession(pkg, now)
             // lastAnyForegroundPackage có thể là app ngoài (Ch Play/web) — dùng nó
             // để nhận diện trường hợp quay lại game sau một khoảng vắng mặt.
             if (pkg != lastForegroundPackage || lastAnyForegroundPackage != pkg) {
@@ -519,6 +616,10 @@ class AdSkipperService : AccessibilityService() {
             // khác (OpenCode, Home, QC...) thì mỗi event lại đổi giá trị này,
             // khiến resumeBallTapTime bị đẩy +1s mãi và không bấm banh được.
             lastForegroundPackage = pkg
+        } else if (isGameSessionLive() && !hasReliableAdContext(now)) {
+            // Người dùng chủ động rời game: kết thúc phiên chơi. Không tự
+            // can thiệp vào điều hướng của họ khi không có ngữ cảnh QC.
+            deactivateGameSession("rời sang $pkg")
         }
         lastAnyForegroundPackage = pkg
     }
@@ -551,6 +652,8 @@ class AdSkipperService : AccessibilityService() {
      * Nếu lặp liên tục thì khởi động lại đúng game thay vì bấm mãi.
      */
     private fun noteExternalAppBurst(reason: String, now: Long): Boolean {
+        // Không restart game vì các lần mở app ngoài khi không có bằng chứng QC.
+        if (!hasReliableAdContext(now)) return false
         if (now - externalBurstStartTime > EXTERNAL_BURST_WINDOW_MS) {
             externalBurstStartTime = now
             externalBurstCount = 0
@@ -572,16 +675,24 @@ class AdSkipperService : AccessibilityService() {
     private fun handleAccidentalNavigation(pkg: String, now: Long) {
         if (restartingGame) return
         if (!isExternalPackage(pkg)) return
+        if (!isGameSessionLive()) return
+
+        // Chỉ xử lý điều hướng ngoài khi có bằng chứng gần đây service thấy QC
+        // trên game (hoặc vừa bấm Nhận/đóng QC, hoặc đang đợi QC thưởng).
+        // Nếu không, đây có thể là người dùng chủ động mở app khác.
+        if (!hasReliableAdContext(now)) {
+            logSkippedWithoutAdContext("điều hướng sang $pkg", now)
+            return
+        }
 
         val target = resolveTrackedPackage(lastTrackedApp) ?: return
-        // Chỉ tự quay lại nếu game vừa được dùng gần đây, tránh cướp quyền
-        // điều hướng khi người dùng chủ động mở trình duyệt/TikTok.
+        // Chỉ tự quay lại nếu game vừa được dùng gần đây.
         if (now - lastTrackedAppTime > AUTO_BACK_WINDOW_MS) return
         if (now < nextBackAllowedAt) return
 
-        nextBackAllowedAt = now + nextBackGap()
-        Log.i(TAG, "Phát hiện bấm nhầm sang $pkg, tự động quay lại $target")
         if (noteExternalAppBurst("Bị đẩy sang $pkg liên tục", now)) return
+        nextBackAllowedAt = now + nextBackGap()
+        Log.i(TAG, "QC đẩy sang $pkg, tự động quay lại $target")
         handler.postDelayed({
             if (!restartingGame && isRunning) performGlobalAction(GLOBAL_ACTION_BACK)
         }, randBetween(220, 520))
@@ -593,6 +704,7 @@ class AdSkipperService : AccessibilityService() {
 
     private fun runWatchdog(pkg: String?, now: Long) {
         if (restartingGame) return
+        if (!isGameSessionLive()) return
         val tracked = lastTrackedApp ?: return
         if (!FRUIT_BLAST_PACKAGES.contains(tracked)) return
         // Chỉ khởi động lại khi game đang thực sự ở foreground,
@@ -615,6 +727,10 @@ class AdSkipperService : AccessibilityService() {
             return
         }
         restartingGame = true
+        gamePhase = GamePhase.RESTARTING
+        clearAdContext()
+        externalBurstCount = 0
+        externalBurstStartTime = 0L
         restartTargetPackage = target
         markProgress()
         onGameBoard = false
@@ -716,11 +832,14 @@ class AdSkipperService : AccessibilityService() {
         restartingGame = false
         restartTargetPackage = null
         lastWindowClassName = null
+        clearAdContext()
+        if (gamePhase == GamePhase.RESTARTING) gamePhase = GamePhase.IDLE
     }
 
     /** Kết thúc sequence restart, cho phép vòng lặp tiếp tục. */
     private fun finishRestart() {
         resetRestartState()
+        gamePhase = GamePhase.IDLE // sẽ tự ACTIVE khi game lên foreground
         resumeBallTapTime = System.currentTimeMillis() + nextResumeDelay()
         markProgress()
     }
@@ -913,6 +1032,9 @@ class AdSkipperService : AccessibilityService() {
         val classAd = AdDetector.isAdWindow(pkg, windowClass)
         val contentAd = AdDetector.rootLooksLikeAd(root)
         val adWindow = classAd || contentAd
+        // Service tự thấy QC trên game: đây là bằng chứng đáng tin để sau này
+        // phân biệt điều hướng/hộp thoại do QC gây ra hay do người dùng.
+        if (adWindow) noteAdContext(now, pkg)
 
         // Tắt tiếng khi quảng cáo chạy, khôi phục khi về bàn chơi
         if (adWindow) {
@@ -955,6 +1077,7 @@ class AdSkipperService : AccessibilityService() {
             if (canClick(now)) {
                 if (performReliableClickOnNode(claimButton)) {
                     markClick(now)
+                    noteAdContext(now, pkg)
                     nextClaimAllowedAt = now + nextClaimGap()
                     resumeBallTapTime = now + nextResumeDelay()
                     onGameBoard = false
@@ -1001,6 +1124,7 @@ class AdSkipperService : AccessibilityService() {
                 }
                 if (clicked) {
                     markClick(now)
+                    noteAdContext(now, pkg)
                     resumeBallTapTime = now + nextResumeDelay()
                     onGameBoard = false
                     onAdCloseClicked(pkg, windowClass, now)
@@ -1053,6 +1177,9 @@ class AdSkipperService : AccessibilityService() {
             markProgress()
             Log.d(TAG, "Đã về màn hình chơi")
         }
+        // Hết quảng cáo, về lại bàn chơi trong cùng phiên.
+        if (!isGameSessionLive()) activateGameSession(pkg, now)
+        else if (gamePhase == GamePhase.AD_CONTEXT) gamePhase = GamePhase.GAME_SESSION_ACTIVE
 
         // Sau khi khởi động lại, game có thể đứng ở menu: bấm Chơi/Bắt đầu.
         if (tryClickStartButton(root, now)) return
@@ -1124,6 +1251,7 @@ class AdSkipperService : AccessibilityService() {
      * Không bấm theo toạ độ ngẫu nhiên để tránh trúng nút UI/cửa hàng.
      */
     private fun tryTapRandomBall(now: Long) {
+        if (!isGameSessionLive()) return
         // Log chẩn đoán mỗi 5s khi không bấm được.
         if (now - lastBallSkipLogTime >= 5000 &&
             (now < resumeBallTapTime || now < nextBallAllowedAt || screenshotInFlight)
@@ -1493,7 +1621,14 @@ class AdSkipperService : AccessibilityService() {
      */
     private fun handleOpenAppDialog(root: AccessibilityNodeInfo): Boolean {
         if (restartingGame) return false
+        if (!isGameSessionLive()) return false
         val now = System.currentTimeMillis()
+        // Không tự từ chối hộp thoại hệ thống khi không có ngữ cảnh QC đáng tin.
+        // Đây có thể là quyết định của người dùng (cài app, mở link...).
+        if (!hasReliableAdContext(now)) {
+            logSkippedWithoutAdContext("hộp thoại hệ thống", now)
+            return false
+        }
         // Cooldown để tránh bấm lặp khi popup feedback/ad liên tục trigger
         if (now < nextDenyAllowedAt) return false
 
@@ -1683,6 +1818,7 @@ class AdSkipperService : AccessibilityService() {
     override fun onInterrupt() {
         Log.w(TAG, "AdSkipperService bị gián đoạn")
         isRunning = false
+        deactivateGameSession("service bị gián đoạn")
         screenshotGeneration++
         resetRestartState()
         handler.removeCallbacksAndMessages(null)
