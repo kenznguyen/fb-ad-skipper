@@ -326,16 +326,19 @@ class FlickAdSkipperService : AccessibilityService() {
     }
 
     /**
-     * Nhận thưởng các nhiệm vụ hằng ngày:
-     * - mTVGetDurationReward: nhóm "Thưởng hằng ngày" (xem thêm N tập/phút).
-     * - mTVCountDown: nhóm "Điểm danh hằng ngày".
-     * KHÔNG đụng mTVPlayAd ("Thưởng quảng cáo") và nút "Đã nhận".
+     * Nhận thưởng trên tab Nhiệm vụ:
+     * - mTVGetDurationReward: "Thưởng hằng ngày" (xem thêm N tập/phút).
+     * - mTVCountDown: "Điểm danh hằng ngày".
+     * - mTVPlayAd: "Thưởng quảng cáo" — bấm rồi xem QC, sau đó nhận thưởng
+     *   qua popup "Đã tích lũy" (luồng NHÂN ĐÔI/Nhận ít hơn hiện có).
+     * Bỏ qua nút "Đã nhận".
      */
     private fun scanDailyTasks(root: AccessibilityNodeInfo, now: Long) {
         if (!dailyTaskActive || now < nextTaskClaimAt) return
         val ids = listOf(
             "com.popreels.dramas:id/mTVGetDurationReward",
-            "com.popreels.dramas:id/mTVCountDown"
+            "com.popreels.dramas:id/mTVCountDown",
+            "com.popreels.dramas:id/mTVPlayAd"
         )
         for (id in ids) {
             val nodes = try {
@@ -347,7 +350,10 @@ class FlickAdSkipperService : AccessibilityService() {
                 if (!node.isVisibleToUser || !node.isEnabled) continue
                 if (normalize(node.text?.toString()) != "nhận") continue
                 val key = nodeKey(id, node)
-                if (key == lastTaskClaimKey && now - lastTaskClaimTime < 15_000L) continue
+                // Nút thưởng QC cần cooldown dài hơn, tránh bấm lại ngay sau
+                // khi QC vừa đóng rồi quay vào vòng lặp xem QC liên tục.
+                val keyCooldown = if (id.endsWith("mTVPlayAd")) 45_000L else 15_000L
+                if (key == lastTaskClaimKey && now - lastTaskClaimTime < keyCooldown) continue
                 if (tapNode(node)) {
                     nextTaskClaimAt = now + randBetween(2000, 4000)
                     lastTaskClaimKey = key
@@ -355,7 +361,12 @@ class FlickAdSkipperService : AccessibilityService() {
                     // Nút nhận có thể mở ngay QC — ghi nhận ngữ cảnh.
                     noteAdContext(now)
                     markProgress()
-                    log("Đã nhận thưởng nhiệm vụ hàng ngày FlickJoy")
+                    val msg = if (id.endsWith("mTVPlayAd")) {
+                        "Đã bấm Nhận thưởng quảng cáo FlickJoy — đang chờ QC"
+                    } else {
+                        "Đã nhận thưởng nhiệm vụ hàng ngày FlickJoy"
+                    }
+                    log(msg)
                     return
                 }
             }
