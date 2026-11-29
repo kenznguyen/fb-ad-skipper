@@ -136,6 +136,11 @@ def main(argv=None) -> int:
                 continue
 
             if args.snapshot and not saved:
+                # Frame đầu sau khi decoder khởi động thường vẫn đen; đợi frame
+                # có nội dung thật để ảnh cắt template không bị hỏng.
+                if int(frame.max()) < 30 and time.monotonic() - started < 10:
+                    time.sleep(0.1)
+                    continue
                 imwrite(args.snapshot, frame)
                 print(f"[bot] đã lưu snapshot: {args.snapshot}")
                 saved = True
