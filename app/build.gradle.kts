@@ -45,18 +45,3 @@ dependencies {
     implementation(libs.material)
     implementation(libs.androidx.constraintlayout)
 }
-
-// TẠM THỜI: đóng gói APK FlickJoy vào artifact hiện có để cài thử trên máy.
-// Sẽ hoàn nguyên sau khi cài xong.
-afterEvaluate {
-    tasks.named("assembleDebug") {
-        dependsOn(":flickjoy:assembleDebug")
-        doLast {
-            copy {
-                from(file("../flickjoy/build/outputs/apk/debug/flickjoy-debug.apk"))
-                into(file("build/outputs/apk/debug"))
-                rename { "app-debug.apk" }
-            }
-        }
-    }
-}
