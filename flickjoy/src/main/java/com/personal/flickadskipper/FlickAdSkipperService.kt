@@ -90,10 +90,11 @@ class FlickAdSkipperService : AccessibilityService() {
     private var nextClickAt = 0L
     private var nextClaimAt = 0L
 
-    // Số lần bấm "NHÂN ĐÔI" trong phiên hiện tại. Sau 3 lần thì lấy phần thưởng
-    // thường ("Nhận ít hơn") để không rơi vào vòng lặp QC nhân đôi vô hạn.
-    private var doubleClaimCount = 0
-    private val MAX_DOUBLE_CLAIMS = 3
+    // Số lần bấm "NHÂN ĐÔI" theo từng nhiệm vụ (key = id@vị trí).
+    // Khi đạt 3 lần cho cùng một nhiệm vụ → chuyển sang "Nhận ít hơn" cho nhiệm vụ đó.
+    // Reset về 0 sau mỗi lần bấm "Nhận ít hơn" của nhiệm vụ đó.
+    private var doubleClaimCounts = mutableMapOf<String, Int>()
+    private val MAX_DOUBLE_CLAIMS_PER_TASK = 3
 
     // Nhiệm vụ hàng ngày: chỉ bật sau khi người dùng chuyển từ MainActivity
     // sang tab "Nhiệm vụ" (tab_task được chọn / có node "Thưởng hằng ngày").
@@ -273,7 +274,7 @@ class FlickAdSkipperService : AccessibilityService() {
             Log.i(TAG, "Bắt đầu phiên xem FlickJoy")
             externalBurstCount = 0
             externalBurstStart = 0L
-            doubleClaimCount = 0
+            doubleClaimCounts.clear()
         }
         phase = Phase.SESSION_ACTIVE
     }
@@ -285,7 +286,7 @@ class FlickAdSkipperService : AccessibilityService() {
         clearAdContext()
         externalBurstCount = 0
         externalBurstStart = 0L
-        doubleClaimCount = 0
+        doubleClaimCounts.clear()
         dailyTaskActive = false
         previousScreenKind = ScreenKind.OTHER
         nextTaskGroup = TaskGroup.DAILY
@@ -299,7 +300,7 @@ class FlickAdSkipperService : AccessibilityService() {
         clearAdContext()
         lastAdStart = 0L
         pendingAdCloseAt = 0L
-        doubleClaimCount = 0
+        doubleClaimCounts.clear()
         dailyTaskActive = false
         previousScreenKind = ScreenKind.OTHER
         nextTaskGroup = TaskGroup.DAILY
@@ -604,34 +605,54 @@ class FlickAdSkipperService : AccessibilityService() {
     private fun claimReward(root: AccessibilityNodeInfo, now: Long) {
         if (now < nextClaimAt) return
 
-        val wantDouble = doubleClaimCount < MAX_DOUBLE_CLAIMS
         var node: AccessibilityNodeInfo? = null
         var isDouble = false
+        var taskKey: String? = null
 
-        // Ưu tiên NHÂN ĐÔI (tối đa 3 lần/phiên).
-        if (wantDouble) {
-            try {
-                node = root.findAccessibilityNodeInfosByViewId(
-                    "com.popreels.dramas:id/doubleCashBt"
-                ).firstOrNull { it.isVisibleToUser && it.isEnabled }
-            } catch (_: Exception) {
+        // Ưu tiên NHÂN ĐÔI nếu nhiệm vụ này chưa đạt 3 lần.
+        try {
+            node = root.findAccessibilityNodeInfosByViewId(
+                "com.popreels.dramas:id/doubleCashBt"
+            ).firstOrNull { it.isVisibleToUser && it.isEnabled }
+        } catch (_: Exception) {
+        }
+        if (node != null) {
+            taskKey = nodeKey("com.popreels.dramas:id/doubleCashBt", node)
+            val doubleCount = doubleClaimCounts[taskKey] ?: 0
+            if (doubleCount < MAX_DOUBLE_CLAIMS_PER_TASK) {
+                isDouble = true
+            } else {
+                // Đã đạt 3 lần cho nhiệm vụ này → bỏ qua NHÂN ĐÔI, xuống fallback.
+                node = null
+                taskKey = null
             }
-            if (node == null) {
-                val nodes = try {
-                    root.findAccessibilityNodeInfosByText("NHÂN ĐÔI")
-                } catch (_: Exception) {
-                    emptyList()
-                }
-                node = nodes.firstOrNull {
+        }
+
+        if (node == null) {
+            // Thử theo text "NHÂN ĐÔI" (fallback ID).
+            try {
+                val nodes = root.findAccessibilityNodeInfosByText("NHÂN ĐÔI")
+                val doubleNode = nodes.firstOrNull {
                     it.isVisibleToUser && it.isEnabled && it.isClickable &&
                             normalize(it.text?.toString()).contains("nhân đôi") &&
                             !normalize(it.text?.toString()).contains("thưởng")
                 }
+                if (doubleNode != null) {
+                    taskKey = nodeKey("NHÂN ĐÔI", doubleNode)
+                    val doubleCount = doubleClaimCounts[taskKey] ?: 0
+                    if (doubleCount < MAX_DOUBLE_CLAIMS_PER_TASK) {
+                        node = doubleNode
+                        isDouble = true
+                    } else {
+                        node = null
+                        taskKey = null
+                    }
+                }
+            } catch (_: Exception) {
             }
-            isDouble = node != null
         }
 
-        // Fallback: lấy thưởng thường (cũng dùng khi đã đạt 3 lần nhân đôi).
+        // Fallback: lấy thưởng thường (dùng khi đã đạt 3 lần nhân doubles với task này).
         if (node == null) {
             try {
                 node = root.findAccessibilityNodeInfosByViewId(
@@ -657,12 +678,16 @@ class FlickAdSkipperService : AccessibilityService() {
             nextClaimAt = now + nextClaimGap()
             phase = Phase.SESSION_ACTIVE
             markProgress()
-            if (isDouble) {
-                doubleClaimCount++
+            if (isDouble && taskKey != null) {
+                doubleClaimCounts[taskKey] = (doubleClaimCounts[taskKey] ?: 0) + 1
                 // Sau NHÂN ĐÔI app mở ngay chuỗi QC mới — ghi nhận ngữ cảnh.
                 noteAdContext(now)
-                log("Đã bấm NHÂN ĐÔI FlickJoy ($doubleClaimCount/$MAX_DOUBLE_CLAIMS)")
+                log("Đã bấm NHÂN ĐÔI FlickJó (${doubleClaimCounts[taskKey]}/$MAX_DOUBLE_CLAIMS_PER_TASK)")
             } else {
+                // "Nhận ít hơn": reset bộ đếm nhân doubles của nhiệm vụ này.
+                if (taskKey != null) {
+                    doubleClaimCounts[taskKey] = 0
+                }
                 log("Đã nhận thưởng FlickJoy (Nhận ít hơn)")
             }
         }
@@ -1012,7 +1037,7 @@ class FlickAdSkipperService : AccessibilityService() {
         restarting = false
         phase = Phase.IDLE
         lastWindowClass = null
-        doubleClaimCount = 0
+        doubleClaimCounts.clear()
         dailyTaskActive = false
         previousScreenKind = ScreenKind.OTHER
         nextTaskGroup = TaskGroup.DAILY
