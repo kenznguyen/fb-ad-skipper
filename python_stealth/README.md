@@ -34,6 +34,8 @@ python -m stealth_bot --target storyblast --serial localhost:39771 --dry-run --d
 python -m stealth_bot --target storyblast --serial localhost:39771 --duration 600
 ```
 
+StoryBlast mở AppLovin playable fullscreen, tự đóng sau ~95s và không có nút close cho uiautomator. Bot chờ ad tự đóng (`--reward-wait` mặc định 120s cho target này) thay vì báo no-fill sau 25s như FlickJoy.
+
 Chạy từ thư mục `python_stealth/` (hoặc đặt `PYTHONPATH` tới thư mục này).
 
 Không cần thiết bị, có thể chạy self-test logic:

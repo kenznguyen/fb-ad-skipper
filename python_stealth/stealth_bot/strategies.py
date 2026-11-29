@@ -70,6 +70,7 @@ class FlickJoyStrategy(BaseStrategy):
         ad_web_keys: tuple[str, ...] = (
             "TTFullWebActivity", "Pangle", "bytedance", "OceanEngine",
         ),
+        passive_ad_activity_keys: tuple[str, ...] = (),
     ):
         super().__init__(vision, debug)
         # Một task = một popup; đếm chung cho mọi biến thể template của nút
@@ -94,6 +95,10 @@ class FlickJoyStrategy(BaseStrategy):
         self.package = package
         self.reward_activity_keys = reward_activity_keys
         self.ad_web_keys = ad_web_keys
+        # QC không có nút close (AppLovin playable tự đóng): không tính no-fill
+        # trong lúc ad đang chạy, và coi việc ad đóng là reward thành công.
+        self.passive_ad_activity_keys = passive_ad_activity_keys
+        self._in_passive_ad = False
 
     def _reset_pending(self) -> None:
         self.pending_reward_at = 0.0
@@ -126,10 +131,27 @@ class FlickJoyStrategy(BaseStrategy):
 
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
         now = time.monotonic()
+        in_passive_ad = bool(foreground) and any(
+            key in foreground for key in self.passive_ad_activity_keys
+        )
+        if in_passive_ad and not self._in_passive_ad:
+            self._say("quảng cáo fullscreen → chờ tự đóng")
+        if not in_passive_ad and self._in_passive_ad:
+            # AppLovin playable tự đóng sau ~95s và không có nút close; coi
+            # việc quay lại màn hình app là reward thành công, không no-fill.
+            self.pending_reward_at = 0.0
+            self.no_fill_until = 0.0
+            self.ad_context_until = 0.0
+            self.ad_started_at = 0.0
+        self._in_passive_ad = in_passive_ad
 
-        # Bấm nhận thưởng mà QC không hiện trong reward_wait → SDK đang no-fill;
-        # dừng bấm tiếp một nhịp thay vì spam request.
-        if self.pending_reward_at and now - self.pending_reward_at >= self.reward_wait:
+        # Bấm nhận thưởng mà QC không hiện trong reward_wait → SDK đang no-fill.
+        # Không áp dụng khi QC đang chạy (không có nút close để detect).
+        if (
+            self.pending_reward_at
+            and not in_passive_ad
+            and now - self.pending_reward_at >= self.reward_wait
+        ):
             self._note_no_fill(now)
 
         # Chỉ tác động khi FlickJoy (hoặc web ad của nó) đang có focus. Không
@@ -159,6 +181,9 @@ class FlickJoyStrategy(BaseStrategy):
             )
         else:
             on_reward = True
+
+        if in_passive_ad:
+            return None
 
         doubles = self.vision.match(frame, "double") if on_reward else []
         less = self.vision.match(frame, "less") if on_reward else []
@@ -247,10 +272,14 @@ class StoryBlastStrategy(FlickJoyStrategy):
     """
 
     PACKAGE = "com.story.blast.video.play"
+    PASSIVE_AD_ACTIVITIES = ("AppLovinFullscreenActivity",)
+    REWARD_WAIT = 120.0  # playable chạy ~95s rồi tự đóng
 
     def __init__(self, vision: Vision, debug: bool = False, **kwargs):
         kwargs.setdefault("package", self.PACKAGE)
         kwargs.setdefault("reward_activity_keys", ())
+        kwargs.setdefault("passive_ad_activity_keys", self.PASSIVE_AD_ACTIVITIES)
+        kwargs.setdefault("reward_wait", self.REWARD_WAIT)
         super().__init__(vision, debug, **kwargs)
 
 

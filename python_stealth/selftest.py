@@ -98,6 +98,7 @@ def check_cli_defaults() -> None:
     assert args.claim_cooldown == 90.0, args.claim_cooldown
     assert args.no_fill_limit == 3, args.no_fill_limit
     assert args.no_fill_long_backoff == 300.0, args.no_fill_long_backoff
+    assert args.reward_wait is None, args.reward_wait
     assert args.templates is None, args.templates
     assert PACKAGES["storyblast"] == "com.story.blast.video.play", PACKAGES
     assert TARGET_TEMPLATES["storyblast"] == "templates/storyblast", TARGET_TEMPLATES
@@ -121,7 +122,18 @@ def check_storyblast_gate() -> None:
 
     flick = FlickJoyStrategy(RewardVision(), claim_cooldown=0.0)  # type: ignore[arg-type]
     assert flick.decide(None, "com.story.blast.video.play/...") is None
-    print("✓ StoryBlast chỉ bấm khi package com.story.blast.video.play có focus")
+
+    # AppLovin playable tự đóng, không có nút close để detect trong 25s.
+    story = StoryBlastStrategy(RewardVision(), claim_cooldown=999.0)  # type: ignore[arg-type]
+    assert story.reward_wait == 120.0, story.reward_wait
+    assert "AppLovinFullscreenActivity" in story.passive_ad_activity_keys
+    story.pending_reward_at = time.monotonic() - 200.0
+    story.last_action_at["claim"] = time.monotonic()
+    assert story.decide(None, "com.story.blast.video.play/com.applovin.adview.AppLovinFullscreenActivity") is None
+    assert story.pending_reward_at > 0, "đang chạy QC nhưng bị tính no-fill"
+    assert story.decide(None, "com.story.blast.video.play/com.story.blast.video.play.MainActivity") is None
+    assert story.pending_reward_at == 0.0, "QC đóng xong nhưng không reset pending"
+    print("✓ StoryBlast chờ AppLovin tự đóng, không báo no-fill nhầm")
 
 
 def check_no_fill_circuit_breaker() -> None:

@@ -53,6 +53,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-fill-long-backoff", type=float, default=300.0,
         help="thời gian nghỉ dài sau khi liên tục no-fill (giây, mặc định: 300)",
     )
+    parser.add_argument(
+        "--reward-wait", type=float, default=None,
+        help="sau N giây không thấy QC thì coi là no-fill (mặc định theo target)",
+    )
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
     parser.add_argument("--dry-run", action="store_true", help="chỉ log, không bấm")
@@ -98,6 +102,7 @@ def main(argv=None) -> int:
     client.start()
     policy.screen = (client.width, client.height)
 
+    reward_kwargs = {} if args.reward_wait is None else {"reward_wait": args.reward_wait}
     if args.target == "flickjoy":
         strategy = FlickJoyStrategy(
             vision,
@@ -105,6 +110,7 @@ def main(argv=None) -> int:
             claim_cooldown=args.claim_cooldown,
             no_fill_limit=args.no_fill_limit,
             no_fill_long_backoff=args.no_fill_long_backoff,
+            **reward_kwargs,
         )
     elif args.target == "storyblast":
         strategy = StoryBlastStrategy(
@@ -113,6 +119,7 @@ def main(argv=None) -> int:
             claim_cooldown=args.claim_cooldown,
             no_fill_limit=args.no_fill_limit,
             no_fill_long_backoff=args.no_fill_long_backoff,
+            **reward_kwargs,
         )
     else:
         strategy = GameStrategy(vision, args.debug)
