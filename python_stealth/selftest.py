@@ -8,13 +8,16 @@ from __future__ import annotations
 import os
 import random
 import tempfile
+import time
 
 import numpy as np
 from PIL import Image
 
 from stealth_bot.adb import Adb
+from stealth_bot.cli import build_parser
 from stealth_bot.scrcpy import _scaled_size
 from stealth_bot.stealth import StealthConfig, StealthPolicy
+from stealth_bot.strategies import FlickJoyStrategy
 from stealth_bot.vision import Vision
 
 
@@ -90,6 +93,41 @@ def check_size_aware_jitter() -> None:
     print("✓ jitter co theo nút nhỏ, vẫn ±8px với hành động thường")
 
 
+def check_cli_defaults() -> None:
+    args = build_parser().parse_args([])
+    assert args.claim_cooldown == 90.0, args.claim_cooldown
+    assert args.no_fill_limit == 3, args.no_fill_limit
+    assert args.no_fill_long_backoff == 300.0, args.no_fill_long_backoff
+    print("✓ CLI mặc định: cooldown 90s, no-fill 3 lần, nghỉ dài 300s")
+
+
+def check_no_fill_circuit_breaker() -> None:
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    strategy = FlickJoyStrategy(
+        EmptyVision(),  # type: ignore[arg-type]
+        debug=False,
+        no_fill_limit=3,
+        no_fill_backoff=5.0,
+        no_fill_long_backoff=300.0,
+        reward_wait=1.0,
+    )
+    now = time.monotonic()
+    for _ in range(3):
+        strategy.no_fill_until = 0.0
+        strategy.pending_reward_at = now - 2.0
+        assert strategy.decide(None, "") is None
+
+    assert strategy.no_fill_streak == 0, strategy.no_fill_streak
+    assert strategy.no_fill_until - now >= 290.0, strategy.no_fill_until - now
+    print("✓ 3 lần QC no-fill liên tiếp → nghỉ dài 300s")
+
+
 def check_display_size_parse() -> None:
     assert Adb.parse_display_size("Physical size: 1080x2400") == (1080, 2400)
     assert Adb.parse_display_size(
@@ -110,6 +148,8 @@ def main() -> int:
     check_ncc()
     check_ncc_no_wraparound()
     check_size_aware_jitter()
+    check_cli_defaults()
+    check_no_fill_circuit_breaker()
     check_display_size_parse()
     check_scaled_size()
     print("Tất cả self-test OK")

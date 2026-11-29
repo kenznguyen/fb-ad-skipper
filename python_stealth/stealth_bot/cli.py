@@ -29,8 +29,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--fps", type=int, default=24)
     parser.add_argument("--interval", type=float, default=0.08, help="chu kỳ quét frame (giây)")
     parser.add_argument(
-        "--claim-cooldown", type=float, default=40.0,
+        "--claim-cooldown", type=float, default=90.0,
         help="nghỉ tối thiểu giữa 2 lần bấm nhận thưởng/nhân đôi (giây)",
+    )
+    parser.add_argument(
+        "--no-fill-limit", type=int, default=3,
+        help="số lần QC không tải liên tiếp trước khi nghỉ dài (mặc định: 3)",
+    )
+    parser.add_argument(
+        "--no-fill-long-backoff", type=float, default=300.0,
+        help="thời gian nghỉ dài sau khi liên tục no-fill (giây, mặc định: 300)",
     )
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
@@ -77,7 +85,13 @@ def main(argv=None) -> int:
     policy.screen = (client.width, client.height)
 
     strategy = (
-        FlickJoyStrategy(vision, args.debug, claim_cooldown=args.claim_cooldown)
+        FlickJoyStrategy(
+            vision,
+            args.debug,
+            claim_cooldown=args.claim_cooldown,
+            no_fill_limit=args.no_fill_limit,
+            no_fill_long_backoff=args.no_fill_long_backoff,
+        )
         if args.target == "flickjoy"
         else GameStrategy(vision, args.debug)
     )

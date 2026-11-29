@@ -59,10 +59,12 @@ class FlickJoyStrategy(BaseStrategy):
         self,
         vision: Vision,
         debug: bool = False,
-        claim_cooldown: float = 40.0,
+        claim_cooldown: float = 90.0,
         ad_context_window: float = 30.0,
         reward_wait: float = 25.0,
         no_fill_backoff: float = 30.0,
+        no_fill_limit: int = 3,
+        no_fill_long_backoff: float = 300.0,
     ):
         super().__init__(vision, debug)
         # Một task = một popup; đếm chung cho mọi biến thể template của nút
@@ -75,14 +77,43 @@ class FlickJoyStrategy(BaseStrategy):
         self.ad_context_window = ad_context_window
         self.reward_wait = reward_wait
         self.no_fill_backoff = no_fill_backoff
+        # Nếu backend liên tục no-fill, bấm tiếp chỉ tạo thêm request bị
+        # throttle ("Ad requests are too frequent"). Sau vài lần liên tiếp
+        # thì nghỉ dài thay vì lặp chu trình claim → backoff → claim.
+        self.no_fill_limit = max(1, no_fill_limit)
+        self.no_fill_long_backoff = no_fill_long_backoff
+        self.no_fill_streak = 0
         self.pending_reward_at = 0.0
         self.no_fill_until = 0.0
 
     def _reset_pending(self) -> None:
         self.pending_reward_at = 0.0
         self.no_fill_until = 0.0
+        self.no_fill_streak = 0
         self.ad_context_until = 0.0
         self.ad_started_at = 0.0
+
+    def _note_no_fill(self, now: float) -> None:
+        """QC không hiện sau khi bấm nhận: backoff, rồi nghỉ dài nếu lặp."""
+        self.pending_reward_at = 0.0
+        self.no_fill_streak += 1
+        if self.no_fill_streak >= self.no_fill_limit:
+            self.no_fill_until = max(
+                self.no_fill_until, now + self.no_fill_long_backoff
+            )
+            self._say(
+                f"QC không tải sau {self.reward_wait:.0f}s → "
+                f"{self.no_fill_streak}/{self.no_fill_limit} lần liên tiếp, "
+                f"nghỉ dài {self.no_fill_long_backoff:.0f}s"
+            )
+            self.no_fill_streak = 0
+            return
+        self.no_fill_until = max(self.no_fill_until, now + self.no_fill_backoff)
+        self._say(
+            f"QC không tải sau {self.reward_wait:.0f}s → "
+            f"tạm dừng nhận thưởng {self.no_fill_backoff:.0f}s "
+            f"({self.no_fill_streak}/{self.no_fill_limit})"
+        )
 
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
         now = time.monotonic()
@@ -90,12 +121,7 @@ class FlickJoyStrategy(BaseStrategy):
         # Bấm nhận thưởng mà QC không hiện trong reward_wait → SDK đang no-fill;
         # dừng bấm tiếp một nhịp thay vì spam request.
         if self.pending_reward_at and now - self.pending_reward_at >= self.reward_wait:
-            self.no_fill_until = max(self.no_fill_until, now + self.no_fill_backoff)
-            self.pending_reward_at = 0.0
-            self._say(
-                f"QC không tải sau {self.reward_wait:.0f}s → "
-                f"tạm dừng nhận thưởng {self.no_fill_backoff:.0f}s"
-            )
+            self._note_no_fill(now)
 
         # Chỉ tác động khi FlickJoy (hoặc web ad của nó) đang có focus. Không
         # bao giờ bấm vào màn hình ai.antigem dù vision có nhận nhầm template.
@@ -185,6 +211,7 @@ class FlickJoyStrategy(BaseStrategy):
             if self._ready("less", self.no_fill_backoff):
                 self._mark("less")
                 self.double_count = 0
+                self.no_fill_streak = 0
                 self.pending_reward_at = 0.0
                 self.no_fill_until = now + self.no_fill_backoff
                 self.ad_context_until = 0.0
