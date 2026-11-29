@@ -12,4 +12,10 @@
     <string name="last_skip_time">Lần cuối: %s</string>
     <string name="never">Chưa có</string>
     <string name="package_not_found">Chú ý: Không tìm thấy FlickJoy (com.popreels.dramas) trên thiết bị.</string>
+    <string name="notification_channel_id">flickjoy_ad_skipper</string>
+    <string name="notification_channel_name">FlickJoy Ad Skipper</string>
+    <string name="notification_channel_description">Chạy nền để tự động đóng quảng cáo FlickJoy</string>
+    <string name="notification_ongoing">FlickJoy Ad Skipper đang chạy nền</string>
+    <string name="miui_whitelist_title">Tránh MIUI杀 service</string>
+    <string name="miui_whitelist_msg">Vui lòng vào Cài đặt → Ứng dụng → FlickJoy Ad Skipper → Pin → Chọn \"Không có hạn chế\" để tránh MIUI tắt service.</string>
 </resources>

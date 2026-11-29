@@ -3,10 +3,14 @@ package com.personal.flickadskipper
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Rect
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
@@ -63,6 +67,12 @@ class FlickAdSkipperService : AccessibilityService() {
 
     // Network awareness độc lập với Ad Detection Engine.
     private lateinit var stealthNetwork: NetworkAwareness
+
+    // Foreground service để giảm nguy cơ MIUI杀 accessibility service.
+    private lateinit var notificationManager: NotificationManager
+    private val NOTIFICATION_ID = 1
+    private val FOREGROUND_CHANNEL_ID = "flickjoy_ad_skipper"
+    private var foregroundStarted = false
 
     // Trạng thái phiên xem drama (giống nguyên tắc bản game).
     private enum class Phase { IDLE, SESSION_ACTIVE, AD_CONTEXT, RESTARTING }
@@ -164,8 +174,10 @@ class FlickAdSkipperService : AccessibilityService() {
         phase = Phase.IDLE
         stealth.reset()
         stealthNetwork = NetworkAwareness(applicationContext)
+        notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        ensureForegroundChannel()
         lastProgressAt = System.currentTimeMillis()
-        Log.i(TAG, "FlickJoy Ad Skipper đã khởi động")
+        Log.i(TAG, "FlickJoy Ad Skipper đã khởi động (pid=${android.os.Process.myPid()})")
     }
 
     override fun onServiceConnected() {
@@ -187,7 +199,8 @@ class FlickAdSkipperService : AccessibilityService() {
         resetRuntimeState()
         handler.removeCallbacks(tickRunnable)
         handler.postDelayed(tickRunnable, randBetween(350, 700))
-        log("✅ FlickJoy Ad Skipper sẵn sàng")
+        ensureForeground()
+        log("✅ FlickJoy Ad Skipper sẵn sàng (pid=${android.os.Process.myPid()})")
         sendBroadcastUpdate()
     }
 
@@ -197,8 +210,9 @@ class FlickAdSkipperService : AccessibilityService() {
         deactivateSession("service dừng")
         handler.removeCallbacksAndMessages(null)
         restoreVolume()
+        stopForegroundIfNeeded()
         if (::stealthNetwork.isInitialized) stealthNetwork.unregister()
-        Log.i(TAG, "FlickJoy Ad Skipper đã dừng")
+        Log.i(TAG, "FlickJoy Ad Skipper đã dừng (pid=${android.os.Process.myPid()})")
     }
 
     override fun onInterrupt() {
@@ -206,7 +220,9 @@ class FlickAdSkipperService : AccessibilityService() {
         deactivateSession("service gián đoạn")
         handler.removeCallbacksAndMessages(null)
         restoreVolume()
+        stopForegroundIfNeeded()
         if (::stealthNetwork.isInitialized) stealthNetwork.unregister()
+        Log.w(TAG, "FlickJoy Ad Skipper bị gián đoạn (pid=${android.os.Process.myPid()})")
     }
 
     private fun isEnabled(): Boolean = prefs.getBoolean(KEY_SERVICE_ENABLED, true)
@@ -1067,6 +1083,66 @@ class FlickAdSkipperService : AccessibilityService() {
             sendBroadcast(i)
         } catch (e: Exception) {
             Log.w(TAG, "broadcast lỗi: ${e.message}")
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Foreground service (giảm nguy cơ MIUI杀 accessibility service)
+    // ---------------------------------------------------------------------
+
+    private fun ensureForegroundChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val channel = NotificationChannel(
+            FOREGROUND_CHANNEL_ID,
+            getString(R.string.notification_channel_name),
+            NotificationManager.IMPORTANCE_LOW
+        )
+        channel.description = getString(R.string.notification_channel_description)
+        channel.enableLights(false)
+        channel.enableVibration(false)
+        try {
+            notificationManager.createNotificationChannel(channel)
+        } catch (e: Exception) {
+            Log.w(TAG, "Tạo notification channel lỗi: ${e.message}")
+        }
+    }
+
+    private fun ensureForeground() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || foregroundStarted) return
+        val builder = Notification.Builder(this, FOREGROUND_CHANNEL_ID)
+            .setContentTitle(getString(R.string.notification_channel_name))
+            .setContentText(getString(R.string.notification_ongoing))
+            .setSmallIcon(android.R.drawable.ic_menu_info_details)
+            .setOngoing(true)
+            .setPriority(Notification.PRIORITY_LOW)
+        try {
+            startForeground(NOTIFICATION_ID, builder.build())
+            foregroundStarted = true
+            Log.i(TAG, "Foreground service đã bắt đầu")
+        } catch (e: Exception) {
+            Log.w(TAG, "Không thể bắt đầu foreground service: ${e.message}")
+        }
+    }
+
+    private fun stopForegroundIfNeeded() {
+        if (foregroundStarted) {
+            try {
+                stopForeground(true)
+                foregroundStarted = false
+            } catch (e: Exception) {
+                Log.w(TAG, "Dừng foreground service lỗi: ${e.message}")
+            }
+        }
+    }
+
+    private fun showMiuiWhitelistHint() {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            intent.data = android.net.Uri.parse("package:$TARGET")
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(intent)
+        } catch (e: Exception) {
+            Log.w(TAG, "Không thể mở cài đặt ứng dụng: ${e.message}")
         }
     }
 }
