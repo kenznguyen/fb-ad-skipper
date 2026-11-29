@@ -9,6 +9,7 @@ Không dùng Accessibility Service. Giao thức theo scrcpy v5:
 from __future__ import annotations
 
 import os
+import shutil
 import socket
 import subprocess
 import threading
@@ -16,7 +17,6 @@ import time
 import urllib.request
 from typing import Optional
 
-import imageio_ffmpeg
 import numpy as np
 
 from .adb import Adb
@@ -28,8 +28,10 @@ SERVER_URL = (
 )
 DEVICE_SERVER_PATH = "/data/local/tmp/stealth-scrcpy-server.jar"
 LOCAL_PORT = 27183
-REMOTE_FORWARD = f"tcp:{LOCAL_PORT}"
+LOCAL_FORWARD = f"tcp:{LOCAL_PORT}"
 ABSTRACT_NAME = "localabstract:scrcpy"
+# scrcpy v5: server chủ động connect ngược về client qua adb forward.
+TUNNEL_ENABLE = "1"
 
 # Control message types
 TYPE_BACK_OR_SCREEN_ON = 4
@@ -62,7 +64,6 @@ class ScrcpyClient:
         self.max_fps = max_fps
         self.server_jar = server_jar or self._default_server_path()
 
-        self._listener: Optional[socket.socket] = None
         self._video: Optional[socket.socket] = None
         self._control: Optional[socket.socket] = None
         self._server_proc: Optional[subprocess.Popen] = None
@@ -70,12 +71,14 @@ class ScrcpyClient:
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._connected = threading.Event()
         self._latest: Optional[np.ndarray] = None
         self._frame_size = 0
         self.width = 0
         self.height = 0
         self.device_name = ""
         self.frames_received = 0
+        self._server_log: list[str] = []
 
     @staticmethod
     def _default_server_path() -> str:
@@ -92,47 +95,80 @@ class ScrcpyClient:
 
     def start(self) -> None:
         self._ensure_server()
-        self.adb.remove_reverse(REMOTE_FORWARD)
-        self.adb.reverse(REMOTE_FORWARD, ABSTRACT_NAME)
+        self.adb.remove_forward(LOCAL_FORWARD)
+        self.adb.remove_reverse(LOCAL_FORWARD)
 
         display_w, display_h = self.adb.display_size()
         self.width, self.height = _scaled_size(display_w, display_h, self.max_size)
         self._frame_size = self.width * self.height * 3
 
-        self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        self._listener.bind(("127.0.0.1", LOCAL_PORT))
-        self._listener.listen(4)
-        self._listener.settimeout(30)
+        # tunnel_forward=true: server listen trên localabstract:scrcpy,
+        # adb forward chuyển cổng local tới socket đó; client connect vào cổng local.
+        self.adb.forward(LOCAL_FORWARD, ABSTRACT_NAME)
 
-        cmd = self.adb.base() + [
-            "shell",
-            f"CLASSPATH={DEVICE_SERVER_PATH}",
-            "app_process",
-            "/",
-            "com.genymobile.scrcpy.Server",
-            SERVER_VERSION,
-            "scid=-1",
-            "audio=false",
-            "control=true",
-            f"max_size={self.max_size}",
-            f"video_bit_rate={self.bit_rate}",
-            f"max_fps={self.max_fps}",
-            "send_frame_meta=false",
-            "send_stream_meta=false",
-        ]
+        shell = (
+            f"CLASSPATH={DEVICE_SERVER_PATH} app_process / com.genymobile.scrcpy.Server "
+            + " ".join([
+                SERVER_VERSION,
+                f"scid=-1",
+                "audio=false",
+                "control=true",
+                "tunnel_forward=true",
+                f"max_size={self.max_size}",
+                f"video_bit_rate={self.bit_rate}",
+                f"max_fps={self.max_fps}",
+                "send_frame_meta=false",
+                "send_stream_meta=false",
+                "send_dummy_byte=false",
+            ])
+        )
         print("[scrcpy] Khởi động server trên thiết bị…")
         self._server_proc = subprocess.Popen(
-            cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+            self.adb.base() + ["shell", self.adb.shell_quote(shell)],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
         )
 
-        # Scrcpy mở video socket trước, rồi control socket (audio=false).
-        self._video, _ = self._listener.accept()
-        self._control, _ = self._listener.accept()
-        self._video.settimeout(None)
-        self._control.settimeout(None)
+        def drain_server_log() -> None:
+            assert self._server_proc and self._server_proc.stdout
+            for line in self._server_proc.stdout:
+                self._server_log.append(line.rstrip())
+                if len(self._server_log) > 200:
+                    self._server_log.pop(0)
 
-        name_bytes = self._recv_exact(self._video, 64)
+        threading.Thread(target=drain_server_log, daemon=True).start()
+        # Đợi server khởi tạo LocalServerSocket/MediaProjection trước khi connect;
+        # nếu connect quá sớm, adb forward trả socket đã đóng ngay (EOF).
+        time.sleep(1.0)
+
+        # Server mở video socket trước, rồi control socket (audio=false).
+        def connect() -> socket.socket:
+            deadline = time.monotonic() + 30
+            while time.monotonic() < deadline:
+                try:
+                    sock = socket.create_connection(("127.0.0.1", LOCAL_PORT), timeout=5)
+                    sock.settimeout(None)
+                    return sock
+                except OSError:
+                    if self._server_proc and self._server_proc.poll() is not None:
+                        raise RuntimeError("scrcpy server thoát sớm")
+                    time.sleep(0.1)
+            raise TimeoutError("Không kết nối được scrcpy qua adb forward")
+
+        self._video = connect()
+        self._control = connect()
+        print(
+            f"[scrcpy] sockets connected, server pid="
+            f"{self._server_proc.pid if self._server_proc else '?'}"
+        )
+        self._connected.set()
+
+        try:
+            name_bytes = self._recv_exact(self._video, 64)
+        except ConnectionError as exc:
+            tail = " | ".join(self._server_log[-6:])
+            raise ConnectionError(f"scrcpy socket đóng sớm. Server: {tail}") from exc
         self.device_name = name_bytes.split(b"\x00", 1)[0].decode("utf-8", "ignore")
         print(f"[scrcpy] Kết nối: {self.device_name}, {self.width}x{self.height}")
 
@@ -150,7 +186,9 @@ class ScrcpyClient:
         return bytes(data)
 
     def _start_decoder(self) -> None:
-        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            raise RuntimeError("Không tìm thấy ffmpeg; cài `apt install ffmpeg`")
         self._ffmpeg = subprocess.Popen(
             [
                 ffmpeg,
@@ -177,7 +215,7 @@ class ScrcpyClient:
                     if not data:
                         break
                     self._ffmpeg.stdin.write(data)
-            except (BrokenPipeError, OSError, ConnectionError):
+            except (BrokenPipeError, OSError, ConnectionError, ValueError):
                 pass
 
         def grab() -> None:
@@ -192,6 +230,8 @@ class ScrcpyClient:
                     with self._lock:
                         self._latest = frame.copy()
                         self.frames_received += 1
+            except (ValueError, OSError, ConnectionError):
+                pass  # ffmpeg bị đóng khi gọi close()
             except Exception as exc:  # pragma: no cover
                 print(f"[scrcpy] decode dừng: {exc}")
 
@@ -269,7 +309,7 @@ class ScrcpyClient:
 
     def close(self) -> None:
         self._stop.set()
-        for sock in (self._video, self._control, self._listener):
+        for sock in (self._video, self._control):
             try:
                 sock.close() if sock else None
             except Exception:
@@ -290,4 +330,4 @@ class ScrcpyClient:
                 self._server_proc.wait(timeout=5)
             except Exception:
                 self._server_proc.kill()
-        self.adb.remove_reverse(REMOTE_FORWARD)
+        self.adb.remove_forward(LOCAL_FORWARD)

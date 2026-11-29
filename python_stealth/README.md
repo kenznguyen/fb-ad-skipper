@@ -1,10 +1,14 @@
 # Stealth bot: scrcpy + Python/OpenCV
 
-Bot Python thuần: lấy màn hình qua **scrcpy**, nhận diện bằng **OpenCV**, bấm qua **scrcpy control socket**. **Không dùng Accessibility Service**, không cần cài app skipper trên máy (chỉ cần adb).
+Bot Python thuần: lấy màn hình qua **scrcpy**, nhận diện kiểu OpenCV bằng **NumPy + Pillow** (tương thích Android/Python 3.14, nơi không có wheel cv2), bấm qua **scrcpy control socket**. **Không dùng Accessibility Service**, không cần cài app skipper trên máy (chỉ cần adb).
 
 ## Cài đặt
 
 ```bash
+# Android / Termux (môi trường hiện tại)
+apt install python-numpy python-pillow ffmpeg
+
+# Desktop
 pip install -r requirements.txt
 ```
 

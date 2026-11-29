@@ -40,6 +40,7 @@ class Adb:
         return devices
 
     def reverse(self, remote: str, local: str) -> None:
+        """adb reverse: cổng local trên máy → socket trên thiết bị."""
         self.run("reverse", remote, local, check=True)
 
     def remove_reverse(self, remote: str) -> None:
@@ -47,6 +48,26 @@ class Adb:
             self.run("reverse", "--remove", remote)
         except Exception:
             pass
+
+    def forward(self, local: str, remote: str) -> None:
+        """adb forward: cổng local trên máy → socket trên thiết bị."""
+        # Port cũ có thể còn dư sau lần chạy trước (kể cả khi --list rỗng).
+        self.run("forward", "--remove", local)
+        self.run("forward", local, remote, check=True)
+
+    def remove_forward(self, local: str) -> None:
+        try:
+            self.run("forward", "--remove", local)
+        except Exception:
+            pass
+
+    def shell_quote(self, command: str) -> str:
+        """Giữ nguyên câu lệnh: adb shell nhận một arg, CLASSPATH=... được xử lý đúng.
+
+        MIUI shelly không hỗ trợ nháy đơn quanh toàn bộ câu lệnh, và `export`
+        làm ART không thấy classes.dex — vì vậy không biến đổi chuỗi.
+        """
+        return command
 
     def push(self, src: str, dst: str) -> None:
         self.run("push", src, dst, timeout=120, check=True)

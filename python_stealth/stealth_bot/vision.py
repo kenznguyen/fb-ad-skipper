@@ -1,13 +1,21 @@
-"""OpenCV vision: nhận nút bằng template matching + heuristic nút X, banh bằng màu."""
+"""Nhận diện ảnh bằng NumPy + Pillow (không cần cv2 trên Android/Python 3.14).
+
+API giữ nguyên để strategies.py không đổi: match(), detect_close_heuristic(),
+detect_balls(), find_any(). Ảnh trả về/se đưa vào đều là BGR numpy uint8,
+khớp định dạng khung hình ffmpeg rawvideo bgr24.
+"""
 
 from __future__ import annotations
 
 import os
+from collections import deque
 from dataclasses import dataclass
-from typing import Dict, List, Optional, Sequence
+from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 
-import cv2
 import numpy as np
+from PIL import Image, ImageDraw
+
+Array = np.ndarray
 
 
 @dataclass
@@ -24,6 +32,133 @@ class Detection:
         return self.x, self.y
 
 
+def _gray(image: Array) -> Array:
+    if image.ndim == 2:
+        return image.astype(np.float32)
+    # BGR -> luma (weight theo BT.601 nhưng đảo thứ tự kênh).
+    return (
+        image[..., 2].astype(np.float32) * 0.299
+        + image[..., 1].astype(np.float32) * 0.587
+        + image[..., 0].astype(np.float32) * 0.114
+    )
+
+
+def _integral(image: Array) -> Array:
+    padded = np.pad(image, ((1, 0), (1, 0)), mode="constant")
+    return padded.cumsum(axis=0).cumsum(axis=1)
+
+
+def _window_sums(integral: Array, h: int, w: int) -> Array:
+    return (
+        integral[h:, w:]
+        - integral[:-h, w:]
+        - integral[h:, :-w]
+        + integral[:-h, :-w]
+    )
+
+
+def _ncc(frame: Array, template: Array) -> Array:
+    """Normalized cross-correlation cho mọi vị trí template nằm trong frame."""
+    h, w = template.shape
+    fh, fw = frame.shape
+    if h > fh or w > fw:
+        return np.zeros((1, 1), dtype=np.float32)
+
+    fi = _integral(frame)
+    ti = _integral(template)
+    sum_i = _window_sums(fi, h, w)
+    sum_i2 = _window_sums(_integral(frame * frame), h, w)
+
+    sum_t = float(ti[-1, -1])
+    sum_t2 = float(_integral(template * template)[-1, -1])
+    count = float(h * w)
+    mean_t = sum_t / count
+    var_t = sum_t2 - sum_t * sum_t / count
+    if var_t <= 1e-6:
+        return np.zeros((fh - h + 1, fw - w + 1), dtype=np.float32)
+
+    # Tương quan chéo bằng FFT: kết quả[y, x] = sum(frame[y:y+h, x:x+w] * template).
+    corr = np.fft.irfft2(
+        np.fft.rfft2(frame, s=(fh, fw)) * np.conj(np.fft.rfft2(template, s=(fh, fw))),
+        s=(fh, fw),
+    )[: fh - h + 1, : fw - w + 1]
+
+    numerator = corr - sum_i * mean_t
+    var_i = np.maximum(sum_i2 - sum_i * sum_i / count, 0.0)
+    denom = np.sqrt(var_i * var_t)
+    result = np.divide(numerator, denom, out=np.zeros_like(numerator), where=denom > 1e-6)
+    return result.astype(np.float32)
+
+
+def _erode(mask: Array) -> Array:
+    out = mask.copy()
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        shifted = np.roll(mask, (dy, dx), axis=(0, 1))
+        if dy > 0:
+            shifted[:dy, :] = False
+        elif dy < 0:
+            shifted[dy:, :] = False
+        if dx > 0:
+            shifted[:, :dx] = False
+        elif dx < 0:
+            shifted[:, dx:] = False
+        out &= shifted
+    return out
+
+
+def _dilate(mask: Array) -> Array:
+    out = mask.copy()
+    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        shifted = np.roll(mask, (dy, dx), axis=(0, 1))
+        if dy > 0:
+            shifted[:dy, :] = False
+        elif dy < 0:
+            shifted[dy:, :] = False
+        if dx > 0:
+            shifted[:, :dx] = False
+        elif dx < 0:
+            shifted[:, dx:] = False
+        out |= shifted
+    return out
+
+
+def _components(mask: Array) -> Iterable[Tuple[int, int, int, int, int]]:
+    """Trả về (min_x, min_y, max_x, max_y, area) cho mỗi vùng connected."""
+    h, w = mask.shape
+    visited = np.zeros_like(mask, dtype=bool)
+    ys, xs = np.nonzero(mask)
+    for start_y, start_x in zip(ys.tolist(), xs.tolist()):
+        if visited[start_y, start_x]:
+            continue
+        queue: deque[tuple[int, int]] = deque([(start_y, start_x)])
+        visited[start_y, start_x] = True
+        min_x = max_x = start_x
+        min_y = max_y = start_y
+        area = 0
+        while queue:
+            y, x = queue.popleft()
+            area += 1
+            min_x, max_x = min(min_x, x), max(max_x, x)
+            min_y, max_y = min(min_y, y), max(max_y, y)
+            for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not visited[ny, nx]:
+                    visited[ny, nx] = True
+                    queue.append((ny, nx))
+        yield min_x, min_y, max_x, max_y, area
+
+
+def _synthetic_close() -> Array:
+    """Tạo mẫu nút X tròn để fallback khi chưa có template thật."""
+    size = 64
+    image = Image.new("RGB", (size, size), (0, 0, 0))
+    draw = ImageDraw.Draw(image)
+    draw.ellipse((5, 5, size - 6, size - 6), fill=(26, 26, 30), outline=(210, 210, 215), width=3)
+    draw.line((19, 19, size - 20, size - 20), fill=(235, 235, 240), width=5)
+    draw.line((size - 20, 19, 19, size - 20), fill=(235, 235, 240), width=5)
+    rgb = np.asarray(image, dtype=np.uint8)
+    return rgb[..., ::-1].copy()  # RGB -> BGR
+
+
 class Vision:
     SCALES = (0.7, 0.85, 1.0, 1.15, 1.3)
 
@@ -31,45 +166,57 @@ class Vision:
         self.templates_dir = templates_dir
         self.threshold = threshold
         self.debug = debug
-        self.templates: Dict[str, List[np.ndarray]] = {}
+        self.templates: Dict[str, List[Array]] = {}
         self.load_templates()
 
     def load_templates(self) -> None:
         self.templates.clear()
-        if not os.path.isdir(self.templates_dir):
-            return
-        for name in sorted(os.listdir(self.templates_dir)):
-            if not name.lower().endswith((".png", ".jpg", ".jpeg")):
-                continue
-            image = cv2.imread(os.path.join(self.templates_dir, name), cv2.IMREAD_COLOR)
-            if image is not None:
+        if os.path.isdir(self.templates_dir):
+            for name in sorted(os.listdir(self.templates_dir)):
+                if not name.lower().endswith((".png", ".jpg", ".jpeg")):
+                    continue
+                try:
+                    pil = Image.open(os.path.join(self.templates_dir, name)).convert("RGB")
+                except OSError:
+                    continue
+                rgb = np.asarray(pil, dtype=np.uint8)
                 kind = os.path.splitext(name)[0].lower()
-                self.templates.setdefault(kind, []).append(image)
+                self.templates.setdefault(kind, []).append(rgb[..., ::-1].copy())
+        # Mẫu tổng hợp cho heuristic nút đóng.
+        self.templates.setdefault("close_heuristic", []).append(_synthetic_close())
         if self.debug:
-            print(f"[vision] templates: " + ", ".join(
-                f"{k}:{len(v)}" for k, v in self.templates.items()
-            ) or "(rỗng)")
+            summary = ", ".join(f"{k}:{len(v)}" for k, v in self.templates.items())
+            print(f"[vision] templates: {summary or '(rỗng)'}")
 
-    def match(self, frame: np.ndarray, kind: str, threshold: Optional[float] = None) -> List[Detection]:
+    def match(
+        self, frame: Array, kind: str, threshold: Optional[float] = None
+    ) -> List[Detection]:
         """Multi-scale template matching cho một nhóm template (tên file = kind)."""
         templates = self.templates.get(kind, [])
         if not templates:
             return []
         limit = threshold if threshold is not None else self.threshold
+        gray = _gray(frame)
         found: List[Detection] = []
-        fh, fw = frame.shape[:2]
-        for template in templates:
-            th, tw = template.shape[:2]
+        fh, fw = gray.shape
+        for template_bgr in templates:
+            template = _gray(template_bgr)
+            th, tw = template.shape
             for scale in self.SCALES:
                 sw, sh = int(tw * scale), int(th * scale)
                 if sw < 8 or sh < 8 or sw > fw or sh > fh:
                     continue
-                resized = cv2.resize(template, (sw, sh), interpolation=cv2.INTER_AREA)
-                result = cv2.matchTemplate(frame, resized, cv2.TM_CCOEFF_NORMED)
-                _, max_val, _, max_loc = cv2.minMaxLoc(result)
+                resized = np.asarray(
+                    Image.fromarray(template.astype(np.uint8)).resize((sw, sh), Image.Resampling.BILINEAR),
+                    dtype=np.float32,
+                )
+                scores = _ncc(gray, resized)
+                flat = int(np.argmax(scores))
+                max_val = float(scores.flat[flat])
                 if max_val >= limit:
+                    y, x = np.unravel_index(flat, scores.shape)
                     found.append(
-                        Detection(kind, max_loc[0] + sw // 2, max_loc[1] + sh // 2, sw, sh, float(max_val))
+                        Detection(kind, x + sw // 2, y + sh // 2, sw, sh, max_val)
                     )
         return self._nms(found)
 
@@ -79,66 +226,82 @@ class Vision:
         for item in sorted(detections, key=lambda d: d.confidence, reverse=True):
             duplicate = False
             for other in result:
-                if abs(item.x - other.x) < max(item.w, other.w) * 0.5 and \
-                   abs(item.y - other.y) < max(item.h, other.h) * 0.5:
+                if (
+                    abs(item.x - other.x) < max(item.w, other.w) * 0.5
+                    and abs(item.y - other.y) < max(item.h, other.h) * 0.5
+                ):
                     duplicate = True
                     break
             if not duplicate:
                 result.append(item)
         return result
 
-    def detect_close_heuristic(self, frame: np.ndarray) -> List[Detection]:
-        """Fallback: tìm nút tròn nhỏ có nét chéo (X) bằng Hough + độ sáng đường chéo."""
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        circles = cv2.HoughCircles(
-            gray, cv2.HOUGH_GRADIENT, dp=1.2, minDist=40,
-            param1=90, param2=18, minRadius=10, maxRadius=42
-        )
-        result: List[Detection] = []
-        if circles is None:
-            return result
-        for x, y, r in np.round(circles[0]).astype(int):
-            # Chỉ xét nút gần góc trên/cạnh (vị trí close thường ở đó).
-            h, w = gray.shape[:2]
-            if not (x < w * 0.18 or x > w * 0.82) or y > h * 0.35:
-                continue
-            patch = gray[max(0, y - r):y + r, max(0, x - r):x + r]
-            if patch.size < 16:
-                continue
-            diag = np.concatenate([
-                np.diag(patch), np.diag(np.fliplr(patch))
-            ]).mean()
-            rest = patch.mean()
-            if diag > rest * 1.25 and rest < 200:
-                result.append(Detection("close_heuristic", int(x), int(y), int(r * 2), int(r * 2), 0.7))
-        return result
+    def detect_close_heuristic(self, frame: Array) -> List[Detection]:
+        """Fallback: mẫu X tròn tổng hợp, ưu tiên vùng góc trên của màn hình."""
+        detections = self.match(frame, "close_heuristic", threshold=0.72)
+        h, w = frame.shape[:2]
+        return [
+            d for d in detections
+            if (d.x < w * 0.18 or d.x > w * 0.82) and d.y < h * 0.35
+        ]
 
-    def detect_balls(self, frame: np.ndarray) -> List[tuple[int, int]]:
+    def detect_balls(self, frame: Array) -> List[tuple[int, int]]:
         """Banh màu vàng kim / xanh ngọc (theo logic game gốc)."""
-        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-        gold = cv2.inRange(hsv, (18, 110, 140), (38, 255, 255))
-        teal = cv2.inRange(hsv, (75, 90, 100), (105, 255, 255))
-        mask = cv2.bitwise_or(gold, teal)
-        kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
-        mask = cv2.morphologyEx(mask, cv2.MORPH_OPEN, kernel)
-        mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
-        centers = []
-        for contour in contours:
-            area = cv2.contourArea(contour)
+        b, g, r = (
+            frame[..., 0].astype(np.int16),
+            frame[..., 1].astype(np.int16),
+            frame[..., 2].astype(np.int16),
+        )
+        mx = np.maximum(np.maximum(r, g), b)
+        mn = np.minimum(np.minimum(r, g), b)
+        diff = np.maximum(mx - mn, 1)
+        sat = (diff * 255) // np.maximum(mx, 1)
+
+        hue = np.zeros(frame.shape[:2], dtype=np.int16)
+        is_r = mx == r
+        is_g = mx == g
+        hue[is_r] = ((60 * (g[is_r] - b[is_r])) // diff[is_r]) % 360
+        hue[is_g] = (60 * (b[is_g] - r[is_g])) // diff[is_g] + 120
+        not_rg = ~(is_r | is_g)
+        hue[not_rg] = (60 * (r[not_rg] - g[not_rg])) // diff[not_rg] + 240
+
+        gold = (hue >= 18) & (hue <= 38) & (sat >= 110) & (mx >= 140)
+        teal = (hue >= 75) & (hue <= 105) & (sat >= 90) & (mx >= 100)
+        mask = gold | teal
+        for _ in range(2):
+            mask = _erode(mask)
+        for _ in range(2):
+            mask = _dilate(mask)
+
+        centers: List[tuple[int, int]] = []
+        for min_x, min_y, max_x, max_y, area in _components(mask):
             if area < 180 or area > 12_000:
                 continue
-            (cx, cy), radius = cv2.minEnclosingCircle(contour)
-            if radius < 8:
+            bw, bh = max_x - min_x + 1, max_y - min_y + 1
+            if bw < 12 or bh < 12:
                 continue
-            circularity = 4 * np.pi * area / max(1, cv2.arcLength(contour, True) ** 2)
-            if circularity < 0.55:
+            fill = area / float(bw * bh)
+            if fill < 0.55 or fill > 1.15:
                 continue
-            centers.append((int(cx), int(cy)))
+            aspect = bw / max(1, bh)
+            if not (0.6 <= aspect <= 1.6):
+                continue
+            centers.append(((min_x + max_x) // 2, (min_y + max_y) // 2))
         return centers
 
-    def find_any(self, frame: np.ndarray, kinds: Sequence[str], threshold: Optional[float] = None) -> List[Detection]:
+    def find_any(
+        self, frame: Array, kinds: Sequence[str], threshold: Optional[float] = None
+    ) -> List[Detection]:
         result: List[Detection] = []
         for kind in kinds:
             result.extend(self.match(frame, kind, threshold))
         return self._nms(result)
+
+
+def imwrite(path: str, frame: Array) -> None:
+    """Thay cv2.imwrite(): frame BGR -> file ảnh."""
+    if frame.ndim == 3 and frame.shape[2] == 3:
+        rgb = frame[..., ::-1]
+    else:
+        rgb = frame
+    Image.fromarray(np.asarray(rgb, dtype=np.uint8)).save(path)

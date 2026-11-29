@@ -1,3 +1,4 @@
-opencv-python-headless>=4.10
+# Trên Android/Termux dùng: apt install python-numpy python-pillow ffmpeg
+# Trên desktop/pip thông thường:
 numpy>=1.26
-imageio-ffmpeg>=0.5
+Pillow>=10.0

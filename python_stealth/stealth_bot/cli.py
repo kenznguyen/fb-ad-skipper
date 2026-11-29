@@ -6,13 +6,11 @@ import argparse
 import os
 import time
 
-import cv2
-
 from .adb import Adb
 from .scrcpy import ScrcpyClient
 from .stealth import StealthConfig, StealthPolicy
 from .strategies import FlickJoyStrategy, GameStrategy
-from .vision import Vision
+from .vision import Vision, imwrite
 
 PACKAGES = {
     "flickjoy": "com.popreels.dramas",
@@ -76,7 +74,7 @@ def main(argv=None) -> int:
                 continue
 
             if args.snapshot and not saved:
-                cv2.imwrite(args.snapshot, frame)
+                imwrite(args.snapshot, frame)
                 print(f"[bot] đã lưu snapshot: {args.snapshot}")
                 saved = True
                 break
@@ -100,7 +98,7 @@ def main(argv=None) -> int:
                     policy.note(action.stealth_kind)
                     strategy.note_result(action, True)
                     if args.debug:
-                        cv2.imwrite(
+                        imwrite(
                             os.path.join(os.path.dirname(args.snapshot or "debug.png"),
                                          f"debug_{int(time.time())}.png"),
                             frame,
