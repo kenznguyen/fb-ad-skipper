@@ -93,24 +93,30 @@ class ScrcpyClient:
             urllib.request.urlretrieve(SERVER_URL, self.server_jar)
         self.adb.push(self.server_jar, DEVICE_SERVER_PATH)
 
-    def start(self) -> None:
-        self._ensure_server()
-        self.adb.remove_forward(LOCAL_FORWARD)
-        self.adb.remove_reverse(LOCAL_FORWARD)
+    def _kill_server(self) -> None:
+        proc = self._server_proc
+        if not proc:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=4)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        self._server_proc = None
 
+    def start(self) -> None:
         display_w, display_h = self.adb.display_size()
         self.width, self.height = _scaled_size(display_w, display_h, self.max_size)
         self._frame_size = self.width * self.height * 3
-
-        # tunnel_forward=true: server listen trên localabstract:scrcpy,
-        # adb forward chuyển cổng local tới socket đó; client connect vào cổng local.
-        self.adb.forward(LOCAL_FORWARD, ABSTRACT_NAME)
 
         shell = (
             f"CLASSPATH={DEVICE_SERVER_PATH} app_process / com.genymobile.scrcpy.Server "
             + " ".join([
                 SERVER_VERSION,
-                f"scid=-1",
+                "scid=-1",
                 "audio=false",
                 "control=true",
                 "tunnel_forward=true",
@@ -122,58 +128,96 @@ class ScrcpyClient:
                 "send_dummy_byte=false",
             ])
         )
-        print("[scrcpy] Khởi động server trên thiết bị…")
-        self._server_proc = subprocess.Popen(
-            self.adb.base() + ["shell", self.adb.shell_quote(shell)],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-        )
 
-        def drain_server_log() -> None:
-            assert self._server_proc and self._server_proc.stdout
-            for line in self._server_proc.stdout:
-                self._server_log.append(line.rstrip())
-                if len(self._server_log) > 200:
-                    self._server_log.pop(0)
+        last_error: Exception | None = None
+        for attempt in range(1, 4):
+            try:
+                # Mỗi lần thử push lại vì scrcpy CleanUp xoá jar sau khi server thoát.
+                self._ensure_server()
+                self.adb.remove_forward(LOCAL_FORWARD)
+                self.adb.remove_reverse(LOCAL_FORWARD)
+                # tunnel_forward=true: server listen trên localabstract:scrcpy,
+                # adb forward chuyển cổng local tới socket đó; client connect vào cổng local.
+                self.adb.forward(LOCAL_FORWARD, ABSTRACT_NAME)
 
-        threading.Thread(target=drain_server_log, daemon=True).start()
-        # Đợi server khởi tạo LocalServerSocket/MediaProjection trước khi connect;
-        # nếu connect quá sớm, adb forward trả socket đã đóng ngay (EOF).
-        time.sleep(1.0)
+                self._server_log = []
+                print(
+                    f"[scrcpy] Khởi động server trên thiết bị… (lần {attempt})"
+                )
+                self._server_proc = subprocess.Popen(
+                    self.adb.base() + ["shell", self.adb.shell_quote(shell)],
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                )
 
-        # Server mở video socket trước, rồi control socket (audio=false).
-        def connect() -> socket.socket:
-            deadline = time.monotonic() + 30
-            while time.monotonic() < deadline:
+                def drain_server_log() -> None:
+                    proc = self._server_proc
+                    if not proc or not proc.stdout:
+                        return
+                    for line in proc.stdout:
+                        self._server_log.append(line.rstrip())
+                        if len(self._server_log) > 200:
+                            self._server_log.pop(0)
+
+                threading.Thread(target=drain_server_log, daemon=True).start()
+                # Đợi server khởi tạo LocalServerSocket/MediaProjection; nếu connect
+                # quá sớm, adb forward trả socket đã đóng ngay (EOF).
+                time.sleep(1.0 + attempt * 0.3)
+
+                def connect() -> socket.socket:
+                    deadline = time.monotonic() + 30
+                    while time.monotonic() < deadline:
+                        try:
+                            sock = socket.create_connection(
+                                ("127.0.0.1", LOCAL_PORT), timeout=5
+                            )
+                            sock.settimeout(None)
+                            return sock
+                        except OSError:
+                            if self._server_proc and self._server_proc.poll() is not None:
+                                raise RuntimeError("scrcpy server thoát sớm")
+                            time.sleep(0.1)
+                    raise TimeoutError("Không kết nối được scrcpy qua adb forward")
+
+                # Server mở video socket trước, rồi control socket (audio=false).
+                self._video = connect()
+                self._control = connect()
+                self._connected.set()
+
                 try:
-                    sock = socket.create_connection(("127.0.0.1", LOCAL_PORT), timeout=5)
-                    sock.settimeout(None)
-                    return sock
-                except OSError:
-                    if self._server_proc and self._server_proc.poll() is not None:
-                        raise RuntimeError("scrcpy server thoát sớm")
-                    time.sleep(0.1)
-            raise TimeoutError("Không kết nối được scrcpy qua adb forward")
+                    name_bytes = self._recv_exact(self._video, 64)
+                except ConnectionError as exc:
+                    tail = " | ".join(self._server_log[-6:])
+                    raise ConnectionError(
+                        f"scrcpy socket đóng sớm. Server: {tail}"
+                    ) from exc
 
-        self._video = connect()
-        self._control = connect()
-        print(
-            f"[scrcpy] sockets connected, server pid="
-            f"{self._server_proc.pid if self._server_proc else '?'}"
-        )
-        self._connected.set()
+                self.device_name = name_bytes.split(b"\x00", 1)[0].decode(
+                    "utf-8", "ignore"
+                )
+                print(
+                    f"[scrcpy] Kết nối: {self.device_name}, "
+                    f"{self.width}x{self.height}"
+                )
+                self._start_decoder()
+                self._control_lock = threading.Lock()
+                return
+            except (ConnectionError, RuntimeError, TimeoutError, OSError) as exc:
+                last_error = exc
+                print(f"[scrcpy] thử lại sau lỗi: {exc}")
+                for sock in (self._video, self._control):
+                    try:
+                        sock.close() if sock else None
+                    except Exception:
+                        pass
+                self._video = self._control = None
+                self._connected.clear()
+                self._kill_server()
+                self.adb.remove_forward(LOCAL_FORWARD)
+                time.sleep(0.5)
 
-        try:
-            name_bytes = self._recv_exact(self._video, 64)
-        except ConnectionError as exc:
-            tail = " | ".join(self._server_log[-6:])
-            raise ConnectionError(f"scrcpy socket đóng sớm. Server: {tail}") from exc
-        self.device_name = name_bytes.split(b"\x00", 1)[0].decode("utf-8", "ignore")
-        print(f"[scrcpy] Kết nối: {self.device_name}, {self.width}x{self.height}")
-
-        self._start_decoder()
-        self._control_lock = threading.Lock()
+        raise RuntimeError(f"Không khởi động được scrcpy: {last_error}")
 
     @staticmethod
     def _recv_exact(sock: socket.socket, count: int) -> bytes:
