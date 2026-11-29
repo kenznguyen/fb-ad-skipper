@@ -38,5 +38,9 @@ class TimingControl(
     fun nextRestartGap(minMs: Long = 90_000, maxMs: Long = 115_000): Long = randBetween(minMs, maxMs)
     fun restartExtra(minMs: Long = 200, maxMs: Long = 800): Long = randBetween(minMs, maxMs)
 
+    /** Trả về khoảng thời gian ngẫu nhiên nếu chance đạt, ngược lại 0. */
+    fun randomExtra(min: Long, max: Long, chance: Double): Long =
+        if (random.nextDouble() < chance) randBetween(min, max) else 0L
+
     fun reset() { /* stateless; giữ API cho tương lai */ }
 }
