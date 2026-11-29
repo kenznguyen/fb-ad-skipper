@@ -50,3 +50,24 @@
 - Nhận diện banh không phụ thuộc độ sáng, nên vẫn hoạt động khi màn hình bị lớp phủ làm tối.
 - Chỉ dùng cá nhân, không cần root.
 - Nếu game đổi SDK quảng cáo, có thể cần thêm resource-id vào `AdDetector.kt`.
+
+---
+
+## FlickJoy module (app riêng)
+
+App `com.personal.flickadskipper` cài cạnh app game, dùng Accessibility Service riêng để đóng QC và nhận thưởng FlickJoy (`com.popreels.dramas`). Artifact CI: `FlickJoyAdSkipper-debug`.
+
+### Xem & điều khiển từ xa (kiểu scrcpy)
+
+Trong màn hình chính của FlickJoy Ad Skipper:
+
+1. Nhấn **Bật xem từ xa** và cấp quyền ghi màn hình (MediaProjection).
+2. App hiện link dạng `http://<IP điện thoại>:8765/?token=...` — chạm để copy.
+3. Mở link trên thiết bị khác **cùng Wi-Fi**:
+   - Trình duyệt xem màn hình trực tiếp qua MJPEG (`/mjpeg?token=...`).
+   - Hoặc dùng `ffplay -f h264 http://<IP>:8765/stream?token=...` để xem luồng H264 độ trễ thấp.
+4. Trên trang web có nút **Bật/Tắt module** và vùng log real-time. API:
+   - `GET /api/status?token=...` — trạng thái module, số QC đã bỏ qua, log, `user` (profile).
+   - `GET /api/toggle?token=...&enabled=true|false` — bật/tắt module FlickJoy.
+
+Lưu ý: token được tạo ngẫu nhiên lần đầu và lưu trong app; chỉ dùng trên mạng tin cậy. Có thể cài app vào **profile công việc của Shelter** — remote vẫn hoạt động, và trường `user` trong `/api/status` cho biết đang chạy ở profile nào. Khi tắt công tắc trong app hoặc qua API, service FlickJoy dừng hoàn toàn (kể cả foreground notification).
