@@ -199,6 +199,10 @@ class AdSkipperService : AccessibilityService() {
 
     private fun nextRewardBuffer() = randBetween(800, 2500)
 
+    // QC thưởng 30s đôi khi vẫn chưa trả về game đúng giờ: chờ ít nhất 35s
+    // mới vuốt tắt/mở lại, tránh restart oan khi quảng cáo sắp kết thúc.
+    private val REWARD_AD_MIN_WAIT_MS = 35_000L
+
     // Tránh chụp màn hình chồng chéo
     @Volatile
     private var screenshotInFlight = false
@@ -1050,7 +1054,8 @@ class AdSkipperService : AccessibilityService() {
                 val secs = AdDetector.extractRewardCountdownSeconds(root)
                 if (secs != null && secs > 0) {
                     rewardWaitSeconds = secs
-                    rewardWaitUntil = now + secs * 1000 + nextRewardBuffer()
+                    rewardWaitUntil = now +
+                        maxOf(secs * 1000L + nextRewardBuffer(), REWARD_AD_MIN_WAIT_MS)
                     val untilStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault())
                         .format(Date(rewardWaitUntil))
                     log("QC thưởng còn ${secs}s — đợi đến $untilStr")
