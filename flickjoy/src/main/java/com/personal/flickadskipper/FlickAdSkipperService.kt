@@ -58,7 +58,7 @@ class FlickAdSkipperService : AccessibilityService() {
     }
 
     private lateinit var prefs: android.content.SharedPreferences
-    private val stealth by lazy { Stealth(this) }
+    private val stealth = Stealth()
     private val handler = Handler(Looper.getMainLooper())
 
     // Network awareness độc lập với Ad Detection Engine.

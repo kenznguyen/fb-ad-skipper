@@ -21,6 +21,10 @@ class Stealth(val config: StealthConfig = StealthConfig()) {
     }
 }
 
+enum class TaskGroup { DAILY, AD_REWARD }
+
+typealias TapSpec = InteractionControl.TapSpec
+
 data class StealthConfig(
     val minTickMs: Long = 600,
     val maxTickMs: Long = 1000,
