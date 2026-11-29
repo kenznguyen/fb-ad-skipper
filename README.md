@@ -74,4 +74,4 @@ Lưu ý: token được tạo ngẫu nhiên lần đầu và lưu trong app; ch�
 
 ### Stealth bot (không dùng Accessibility)
 
-`python_stealth/` là luồng mới: bot Python thuần lấy màn hình qua **scrcpy**, nhận diện bằng **OpenCV**, bấm qua control socket của scrcpy. **Không cần Accessibility Service**. Xem [`python_stealth/README.md`](python_stealth/README.md) để cài đặt, cắt template ảnh mẫu và chạy thử `--dry-run`. Các module Android (`app`, `flickjoy`, `stealth`) được giữ lại làm bản cũ; luồng Python là cơ chế stealth thay thế.
+`python_stealth/` là luồng mới: bot Python thuần lấy màn hình qua **scrcpy**, nhận diện bằng **NumPy + Pillow**, bấm qua control socket của scrcpy. **Không cần Accessibility Service**. Xem [`python_stealth/README.md`](python_stealth/README.md) để cài đặt, cắt template ảnh mẫu và chạy thử `--dry-run`. Các module Android (`app`, `flickjoy`, `stealth`) được giữ lại làm bản cũ; luồng Python là cơ chế stealth thay thế.

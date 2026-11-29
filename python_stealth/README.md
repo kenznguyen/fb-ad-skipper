@@ -1,6 +1,6 @@
-# Stealth bot: scrcpy + Python/OpenCV
+# Stealth bot: scrcpy + NumPy/Pillow
 
-Bot Python thuần: lấy màn hình qua **scrcpy**, nhận diện kiểu OpenCV bằng **NumPy + Pillow** (tương thích Android/Python 3.14, nơi không có wheel cv2), bấm qua **scrcpy control socket**. **Không dùng Accessibility Service**, không cần cài app skipper trên máy (chỉ cần adb).
+Bot Python thuần: lấy màn hình qua **scrcpy**, nhận diện ảnh bằng **NumPy + Pillow** (API kiểu OpenCV, tương thích Android/Python 3.14 nơi không có wheel cv2), bấm qua **scrcpy control socket**. **Không dùng Accessibility Service**, không cần cài app skipper trên máy (chỉ cần adb).
 
 ## Cài đặt
 
@@ -23,11 +23,20 @@ python -m stealth_bot --target flickjoy --serial localhost:39771 --snapshot fram
 # Chạy bot (dry-run: chỉ log, không bấm)
 python -m stealth_bot --target flickjoy --serial localhost:39771 --dry-run --debug
 
-# Chạy thật, 10 phút
+# Chạy thật, 10 phút (khi dừng sẽ tự focus lại ai.antigem/.MainActivity)
 python -m stealth_bot --target flickjoy --serial localhost:39771 --duration 600
+
+# Không muốn focus lại app AntiGem
+python -m stealth_bot --target flickjoy --serial localhost:39771 --no-restore-focus
 ```
 
 Chạy từ thư mục `python_stealth/` (hoặc đặt `PYTHONPATH` tới thư mục này).
+
+Không cần thiết bị, có thể chạy self-test logic:
+
+```bash
+python3 selftest.py
+```
 
 ## Template nhận diện
 
@@ -41,7 +50,7 @@ Bot đọc ảnh trong `--templates` (mặc định `templates/`). **Tên file (
 | `claim.png` | nút `Nhận` / nhận thưởng ngày |
 | `reward.png` | nút nhận thưởng trong game |
 
-Cắt vùng nút từ `frame.png` ở trên, lưu vào `templates/`. Có thể có nhiều ảnh cho cùng một loại (`close_1.png`, `close_2.png`, …). Ngoài template, bot còn có heuristic tìm nút X tròn ở góc màn hình và phát hiện banh vàng/xanh ngọc bằng HSV (cho module game).
+Cắt vùng nút từ `frame.png` ở trên, lưu vào `templates/`. Có thể có nhiều ảnh cho cùng một loại (`close_1.png`, `close_2.png`, `close_03.png` đều gom vào nhóm `close`). Ngoài template, bot còn có heuristic tìm nút X tròn ở góc màn hình và phát hiện banh vàng/xanh ngọc bằng HSV (cho module game).
 
 ## Cơ chế Stealth (độc lập với nhận diện)
 
@@ -51,13 +60,13 @@ Cắt vùng nút từ `frame.png` ở trên, lưu vào `templates/`. Có thể c
 
 ## Giao thức scrcpy dùng
 
-- `adb reverse tcp:27183 localabstract:scrcpy`
-- server chạy `com.genymobile.scrcpy.Server 5.0.1 ... send_frame_meta=false send_stream_meta=false`
-- video socket: 64 byte tên thiết bị + raw H264 Annex-B → ffmpeg decode → OpenCV
+- `adb forward tcp:27183 localabstract:scrcpy` (server dùng `tunnel_forward=true`)
+- server chạy `com.genymobile.scrcpy.Server 5.0.1 ... send_frame_meta=false send_stream_meta=false send_dummy_byte=false`
+- video socket: 64 byte tên thiết bị + raw H264 Annex-B → ffmpeg decode → NumPy/Pillow nhận diện
 - control socket: `INJECT_TOUCH_EVENT` (32 byte) để tap/swipe
 
 ## Giới hạn
 
 - Cần adb và quyền chạy `app_process` qua adb shell (scrcpy dùng cơ chế này).
-- OpenCV chỉ biết những gì có template/heuristic; khi app đổi giao diện cần cập nhật ảnh mẫu.
+- Bộ nhận diện chỉ biết những gì có template/heuristic; khi app đổi giao diện cần cập nhật ảnh mẫu.
 - `--dry-run` nên chạy trước khi dùng thật.

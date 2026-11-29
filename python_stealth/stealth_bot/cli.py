@@ -19,7 +19,7 @@ PACKAGES = {
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Stealth bot: scrcpy + OpenCV, không dùng Accessibility")
+    parser = argparse.ArgumentParser(description="Stealth bot: scrcpy + NumPy/Pillow, không dùng Accessibility")
     parser.add_argument("--target", choices=("flickjoy", "game"), default="flickjoy")
     parser.add_argument("--serial", default=None, help="adb serial, ví dụ localhost:39771")
     parser.add_argument("--templates", default="templates", help="thư mục ảnh mẫu (tên file = kind)")
@@ -31,6 +31,17 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
     parser.add_argument("--dry-run", action="store_true", help="chỉ log, không bấm")
+    parser.add_argument(
+        "--restore-focus",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="khi kết thúc, đưa focus về component chỉ định (mặc định: bật)",
+    )
+    parser.add_argument(
+        "--restore-component",
+        default="ai.antigem/.MainActivity",
+        help="component được focus lại sau khi bot dừng",
+    )
     parser.add_argument("--debug", action="store_true")
     return parser
 
@@ -40,7 +51,10 @@ def main(argv=None) -> int:
     adb = Adb(args.serial)
     devices = adb.devices()
     if not devices:
-        raise SystemExit("Không thấy thiết bị adb. Chạy `adb connect ...` trước.")
+        raise SystemExit(
+            f"Không thấy thiết bị adb {adb.serial or ''} "
+            f"(state={adb.state()}). Chạy `adb connect ...` trước."
+        )
     if args.serial is None and len(devices) == 1:
         adb.serial = devices[0]
 
@@ -92,12 +106,11 @@ def main(argv=None) -> int:
                     strategy.note_result(action, True)
                 else:
                     policy.wait_for(action.stealth_kind)
-                    x, y = policy.jitter(action.x, action.y)
-                    if not args.dry_run:
-                        client.tap(x, y)
-                    policy.note(action.stealth_kind)
-                    strategy.note_result(action, True)
-                    if args.debug:
+                    x, y = policy.jitter(action.x, action.y, action.w, action.h)
+                    ok = client.tap(x, y) if not args.dry_run else True
+                    policy.note(action.stealth_kind, ok)
+                    strategy.note_result(action, ok)
+                    if args.debug and ok:
                         imwrite(
                             os.path.join(os.path.dirname(args.snapshot or "debug.png"),
                                          f"debug_{int(time.time())}.png"),
@@ -112,6 +125,17 @@ def main(argv=None) -> int:
     finally:
         print(f"[bot] frames={client.frames_received}, đóng scrcpy…")
         client.close()
+        if args.restore_focus and not args.snapshot:
+            try:
+                adb.shell(f"am start -n {args.restore_component}", timeout=15)
+                focus = adb.foreground()
+                package = args.restore_component.split("/", 1)[0]
+                if package in focus:
+                    print(f"[bot] focus lại: {args.restore_component}")
+                else:
+                    print(f"[bot] am start đã gọi nhưng focus chưa thấy {package}: {focus}")
+            except Exception as exc:
+                print(f"[bot] không focus lại được: {exc}")
     return 0
 
 

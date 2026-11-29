@@ -8,6 +8,7 @@ khớp định dạng khung hình ffmpeg rawvideo bgr24.
 from __future__ import annotations
 
 import os
+import re
 from collections import deque
 from dataclasses import dataclass
 from typing import Dict, Iterable, List, Optional, Sequence, Tuple
@@ -57,17 +58,28 @@ def _window_sums(integral: Array, h: int, w: int) -> Array:
     )
 
 
-def _ncc(frame: Array, template: Array) -> Array:
-    """Normalized cross-correlation cho mọi vị trí template nằm trong frame."""
+def _ncc(
+    frame: Array,
+    template: Array,
+    frame_fft: Optional[Array] = None,
+    frame_integral: Optional[Array] = None,
+    frame_sq_integral: Optional[Array] = None,
+) -> Array:
+    """Normalized cross-correlation cho mọi vị trí template nằm trong frame.
+
+    FFT/integral của frame được truyền vào từ Vision.match() để dùng lại cho
+    mọi template/scale trong cùng một frame (giảm đáng kể CPU).
+    """
     h, w = template.shape
     fh, fw = frame.shape
     if h > fh or w > fw:
         return np.zeros((1, 1), dtype=np.float32)
 
-    fi = _integral(frame)
+    fi = frame_integral if frame_integral is not None else _integral(frame)
     ti = _integral(template)
     sum_i = _window_sums(fi, h, w)
-    sum_i2 = _window_sums(_integral(frame * frame), h, w)
+    sq = frame_sq_integral if frame_sq_integral is not None else _integral(frame * frame)
+    sum_i2 = _window_sums(sq, h, w)
 
     sum_t = float(ti[-1, -1])
     sum_t2 = float(_integral(template * template)[-1, -1])
@@ -78,8 +90,9 @@ def _ncc(frame: Array, template: Array) -> Array:
         return np.zeros((fh - h + 1, fw - w + 1), dtype=np.float32)
 
     # Tương quan chéo bằng FFT: kết quả[y, x] = sum(frame[y:y+h, x:x+w] * template).
+    fft = frame_fft if frame_fft is not None else np.fft.rfft2(frame, s=(fh, fw))
     corr = np.fft.irfft2(
-        np.fft.rfft2(frame, s=(fh, fw)) * np.conj(np.fft.rfft2(template, s=(fh, fw))),
+        fft * np.conj(np.fft.rfft2(template, s=(fh, fw))),
         s=(fh, fw),
     )[: fh - h + 1, : fw - w + 1]
 
@@ -180,7 +193,8 @@ class Vision:
                 except OSError:
                     continue
                 rgb = np.asarray(pil, dtype=np.uint8)
-                kind = os.path.splitext(name)[0].lower()
+                # close_1.png / close_02.png đều thuộc nhóm "close".
+                kind = re.sub(r"_\d+$", "", os.path.splitext(name)[0].lower())
                 self.templates.setdefault(kind, []).append(rgb[..., ::-1].copy())
         # Mẫu tổng hợp cho heuristic nút đóng.
         self.templates.setdefault("close_heuristic", []).append(_synthetic_close())
@@ -197,8 +211,12 @@ class Vision:
             return []
         limit = threshold if threshold is not None else self.threshold
         gray = _gray(frame)
-        found: List[Detection] = []
         fh, fw = gray.shape
+        # Tính một lần cho mọi template trong frame này.
+        frame_fft = np.fft.rfft2(gray, s=(fh, fw))
+        frame_integral = _integral(gray)
+        frame_sq_integral = _integral(gray * gray)
+        found: List[Detection] = []
         for template_bgr in templates:
             template = _gray(template_bgr)
             th, tw = template.shape
@@ -210,7 +228,7 @@ class Vision:
                     Image.fromarray(template.astype(np.uint8)).resize((sw, sh), Image.Resampling.BILINEAR),
                     dtype=np.float32,
                 )
-                scores = _ncc(gray, resized)
+                scores = _ncc(gray, resized, frame_fft, frame_integral, frame_sq_integral)
                 flat = int(np.argmax(scores))
                 max_val = float(scores.flat[flat])
                 if max_val >= limit:

@@ -17,6 +17,8 @@ class Action:
     y: int = 0
     stealth_kind: str = "tap"
     reason: str = ""
+    w: int = 0         # kích thước vùng nhận diện (để stealth co jitter)
+    h: int = 0
 
 
 class BaseStrategy:
@@ -76,7 +78,10 @@ class FlickJoyStrategy(BaseStrategy):
                 self._mark("ad")
                 self.ad_context_until = time.monotonic() + 8.0
                 self.ad_started_at = 0.0
-                return Action("tap", close.x, close.y, "ad", f"close({close.confidence:.2f})")
+                return Action(
+                    "tap", close.x, close.y, "ad", f"close({close.confidence:.2f})",
+                    close.w, close.h,
+                )
             self.ad_started_at = self.ad_started_at or time.monotonic()
             return None
 
@@ -90,7 +95,10 @@ class FlickJoyStrategy(BaseStrategy):
                 self.double_counts[key] = count + 1
                 self.ad_context_until = time.monotonic() + 8.0
                 self.ad_started_at = time.monotonic()
-                return Action("tap", double.x, double.y, "claim", f"double({count + 1}/{self.MAX_DOUBLE})")
+                return Action(
+                    "tap", double.x, double.y, "claim",
+                    f"double({count + 1}/{self.MAX_DOUBLE})", double.w, double.h,
+                )
             # Đạt 3 lần → fallback "Nhận ít hơn".
             doubles = []
 
@@ -101,14 +109,14 @@ class FlickJoyStrategy(BaseStrategy):
                 self.double_counts.clear()
                 self.ad_context_until = 0.0
                 self.ad_started_at = 0.0
-                return Action("tap", button.x, button.y, "claim", "less")
+                return Action("tap", button.x, button.y, "claim", "less", button.w, button.h)
 
         if claims and self._ready("claim", 2.0):
             button = max(claims, key=lambda d: d.confidence)
             self._mark("claim")
             self.ad_context_until = time.monotonic() + 8.0
             self.ad_started_at = time.monotonic()
-            return Action("tap", button.x, button.y, "claim", "claim")
+            return Action("tap", button.x, button.y, "claim", "claim", button.w, button.h)
 
         return None
 
@@ -128,13 +136,13 @@ class GameStrategy(BaseStrategy):
         if closes and self._ready("ad", 35.0):
             close = max(closes, key=lambda d: d.confidence)
             self._mark("ad")
-            return Action("tap", close.x, close.y, "ad", "close")
+            return Action("tap", close.x, close.y, "ad", "close", close.w, close.h)
 
         if claims and self._ready("claim", 4.0):
             button = max(claims, key=lambda d: d.confidence)
             self._mark("claim")
             self.ad_context_until = time.monotonic() + 8.0
-            return Action("tap", button.x, button.y, "claim", "reward")
+            return Action("tap", button.x, button.y, "claim", "reward", button.w, button.h)
 
         if time.monotonic() - self.last_ball_at >= 3.0:
             balls = self.vision.detect_balls(frame)

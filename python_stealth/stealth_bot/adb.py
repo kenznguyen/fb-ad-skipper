@@ -39,6 +39,16 @@ class Adb:
                 devices.append(parts[0])
         return devices
 
+    def state(self) -> str:
+        """Trạng thái của serial hiện tại: device/offline/unauthorized/absent."""
+        if not self.serial:
+            return "absent"
+        for line in self.run("devices", timeout=15).splitlines():
+            parts = line.split()
+            if parts and parts[0] == self.serial:
+                return parts[1] if len(parts) > 1 else "unknown"
+        return "absent"
+
     def reverse(self, remote: str, local: str) -> None:
         """adb reverse: cổng local trên máy → socket trên thiết bị."""
         self.run("reverse", remote, local, check=True)
@@ -73,16 +83,29 @@ class Adb:
         self.run("push", src, dst, timeout=120, check=True)
 
     def display_size(self) -> tuple[int, int]:
-        out = self.shell("wm size")
-        for line in out.splitlines():
-            if "Physical size:" in line or "Override size:" in line:
-                value = line.split(":")[-1].strip()
-                try:
-                    w, h = value.lower().split("x")
-                    return int(w), int(h)
-                except ValueError:
-                    continue
-        return 1080, 2400
+        return self.parse_display_size(self.shell("wm size"))
+
+    @staticmethod
+    def parse_display_size(output: str) -> tuple[int, int]:
+        """Override size (nếu có) được ưu tiên hơn Physical size."""
+
+        def parse(line: str) -> Optional[tuple[int, int]]:
+            value = line.split(":", 1)[-1].strip().lower()
+            try:
+                w, h = value.split("x")
+                return int(w), int(h)
+            except ValueError:
+                return None
+
+        physical: Optional[tuple[int, int]] = None
+        for line in output.splitlines():
+            if "Override size:" in line:
+                parsed = parse(line)
+                if parsed:
+                    return parsed
+            if "Physical size:" in line and physical is None:
+                physical = parse(line)
+        return physical or (1080, 2400)
 
     def foreground(self) -> str:
         out = self.shell("dumpsys window")

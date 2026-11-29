@@ -714,8 +714,8 @@ class FlickAdSkipperService : AccessibilityService() {
                 isDouble = true
             } else {
                 // Đã đạt 3 lần cho nhiệm vụ này → bỏ qua NHÂN ĐÔI, xuống fallback.
+                // Giữ taskKey để khi bấm "Nhận ít hơn" reset đúng bộ đếm của task này.
                 node = null
-                taskKey = null
             }
         }
 
@@ -736,7 +736,7 @@ class FlickAdSkipperService : AccessibilityService() {
                         isDouble = true
                     } else {
                         node = null
-                        taskKey = null
+                        // Giữ taskKey để fallback "Nhận ít hơn" reset counter task này.
                     }
                 }
             } catch (_: Exception) {

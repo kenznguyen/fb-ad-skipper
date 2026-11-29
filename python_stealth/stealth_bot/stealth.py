@@ -41,8 +41,12 @@ class StealthPolicy:
     session_started: float = field(default_factory=time.monotonic)
     last_note_success: bool = True
 
-    def jitter(self, x: float, y: float) -> tuple[int, int]:
+    def jitter(self, x: float, y: float, w: int = 0, h: int = 0) -> tuple[int, int]:
+        # Nút đông nhỏ (X quảng cáo ~15px ở frame 480x1066) không chịu được
+        # jitter ±8px; co jitter theo kích thước thật của vùng nhận diện.
         radius = self.config.jitter_px
+        if w > 0 and h > 0:
+            radius = max(1, min(radius, min(w, h) // 4))
         jx = int(x + random.uniform(-radius, radius))
         jy = int(y + random.uniform(-radius, radius))
         return (

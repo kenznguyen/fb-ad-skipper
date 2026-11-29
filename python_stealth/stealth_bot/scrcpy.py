@@ -1,4 +1,4 @@
-"""Client scrcpy tối giản: nhận H264, decode bằng ffmpeg/OpenCV, gửi touch qua control socket.
+"""Client scrcpy tối giản: nhận H264, decode bằng ffmpeg, gửi touch qua control socket.
 
 Không dùng Accessibility Service. Giao thức theo scrcpy v5:
 - 64 byte đầu tiên trên video socket là tên thiết bị.
@@ -73,6 +73,7 @@ class ScrcpyClient:
         self._threads: list[threading.Thread] = []
         self._stop = threading.Event()
         self._lock = threading.Lock()
+        self._control_lock = threading.Lock()
         self._connected = threading.Event()
         self._latest: Optional[np.ndarray] = None
         self._frame_size = 0
@@ -110,6 +111,10 @@ class ScrcpyClient:
         self._server_proc = None
 
     def start(self) -> None:
+        if self.adb.serial:
+            state = self.adb.state()
+            if state != "device":
+                raise RuntimeError(f"adb {self.adb.serial} đang ở trạng thái {state}")
         display_w, display_h = self.adb.display_size()
         self.width, self.height = _scaled_size(display_w, display_h, self.max_size)
         self._frame_size = self.width * self.height * 3
@@ -174,7 +179,9 @@ class ScrcpyClient:
                             sock = socket.create_connection(
                                 ("127.0.0.1", LOCAL_PORT), timeout=5
                             )
-                            sock.settimeout(None)
+                            # Chỉ giới hạn timeout lúc handshake; sau đó video
+                            # socket cần chặn vô hạn để đọc stream H264 liên tục.
+                            sock.settimeout(15)
                             return sock
                         except OSError:
                             if self._server_proc and self._server_proc.poll() is not None:
@@ -198,12 +205,13 @@ class ScrcpyClient:
                 self.device_name = name_bytes.split(b"\x00", 1)[0].decode(
                     "utf-8", "ignore"
                 )
+                self._video.settimeout(None)
+                self._control.settimeout(None)
                 print(
                     f"[scrcpy] Kết nối: {self.device_name}, "
                     f"{self.width}x{self.height}"
                 )
                 self._start_decoder()
-                self._control_lock = threading.Lock()
                 return
             except (ConnectionError, RuntimeError, TimeoutError, OSError) as exc:
                 last_error = exc
@@ -281,7 +289,15 @@ class ScrcpyClient:
             except Exception as exc:  # pragma: no cover
                 print(f"[scrcpy] decode dừng: {exc}")
 
-        for target in (pump, grab):
+        def drain_stderr() -> None:
+            try:
+                if self._ffmpeg and self._ffmpeg.stderr:
+                    for _ in self._ffmpeg.stderr:
+                        pass
+            except (OSError, ValueError):
+                pass
+
+        for target in (pump, grab, drain_stderr):
             thread = threading.Thread(target=target, daemon=True)
             thread.start()
             self._threads.append(thread)
@@ -304,14 +320,16 @@ class ScrcpyClient:
 
     # ---------------- control ----------------
 
-    def _send(self, payload: bytes) -> None:
+    def _send(self, payload: bytes) -> bool:
         if not self._control:
-            return
+            return False
         with self._control_lock:
             try:
                 self._control.sendall(payload)
+                return True
             except OSError as exc:
                 print(f"[scrcpy] gửi lệnh lỗi: {exc}")
+                return False
 
     @staticmethod
     def _touch_message(action: int, x: int, y: int, buttons: int) -> bytes:
@@ -333,47 +351,52 @@ class ScrcpyClient:
         msg[20:22] = self.height.to_bytes(2, "big")
         return bytes(msg)
 
-    def tap(self, x: int, y: int, hold_ms: int = 70) -> None:
+    def tap(self, x: int, y: int, hold_ms: int = 70) -> bool:
         x = int(max(0, min(self.width - 1, x)))
         y = int(max(0, min(self.height - 1, y)))
-        self._send(self._touch(ACTION_DOWN, x, y, buttons=0))
+        if not self._send(self._touch(ACTION_DOWN, x, y, buttons=0)):
+            return False
         time.sleep(max(0.02, hold_ms / 1000.0))
-        self._send(self._touch(ACTION_UP, x, y, buttons=0))
+        return self._send(self._touch(ACTION_UP, x, y, buttons=0))
 
-    def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 320, steps: int = 10) -> None:
-        self._send(self._touch(ACTION_DOWN, int(x1), int(y1), buttons=0))
+    def swipe(
+        self, x1: int, y1: int, x2: int, y2: int,
+        duration_ms: int = 320, steps: int = 10,
+    ) -> bool:
+        ok = self._send(self._touch(ACTION_DOWN, int(x1), int(y1), buttons=0))
         for i in range(1, steps + 1):
             ratio = i / steps
             x = x1 + (x2 - x1) * ratio
             y = y1 + (y2 - y1) * ratio
-            self._send(self._touch(ACTION_MOVE, int(x), int(y), buttons=0))
+            ok = self._send(self._touch(ACTION_MOVE, int(x), int(y), buttons=0)) and ok
             time.sleep(max(0.01, duration_ms / 1000.0 / steps))
-        self._send(self._touch(ACTION_UP, int(x2), int(y2), buttons=0))
+        return self._send(self._touch(ACTION_UP, int(x2), int(y2), buttons=0)) and ok
 
-    def back(self) -> None:
-        self._send(bytes([TYPE_BACK_OR_SCREEN_ON, 0]))
+    def back(self) -> bool:
+        return self._send(bytes([TYPE_BACK_OR_SCREEN_ON, 0]))
 
     def close(self) -> None:
         self._stop.set()
         for sock in (self._video, self._control):
             try:
                 sock.close() if sock else None
-            except Exception:
+            except OSError:
                 pass
+        self._video = self._control = None
         if self._ffmpeg:
-            for pipe in (self._ffmpeg.stdin, self._ffmpeg.stdout, self._ffmpeg.stderr):
-                try:
-                    pipe.close() if pipe else None
-                except Exception:
-                    pass
+            try:
+                if self._ffmpeg.stdin:
+                    self._ffmpeg.stdin.close()
+            except OSError:
+                pass
             try:
                 self._ffmpeg.wait(timeout=5)
             except Exception:
-                self._ffmpeg.kill()
-        if self._server_proc:
-            try:
-                self._server_proc.terminate()
-                self._server_proc.wait(timeout=5)
-            except Exception:
-                self._server_proc.kill()
+                try:
+                    self._ffmpeg.kill()
+                except Exception:
+                    pass
+            self._ffmpeg = None
+        self._kill_server()
+        self._connected.clear()
         self.adb.remove_forward(LOCAL_FORWARD)
