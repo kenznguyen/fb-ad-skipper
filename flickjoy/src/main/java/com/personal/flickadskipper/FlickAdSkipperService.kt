@@ -692,7 +692,7 @@ class FlickAdSkipperService : AccessibilityService() {
             val text = normalize(node.text?.toString())
             val hit = listOf(id, desc, text).any { s ->
                 s.contains("default_close") || s == "close" || s.contains("close_btn") ||
-                        s == "đóng" || s == "close ad" || s == "skip ad"
+                        s.contains("store-view-close") || s == "đóng" || s == "close ad" || s == "skip ad"
             }
             if (hit && node.isVisibleToUser && !isCtaNode(node)) {
                 found = node
