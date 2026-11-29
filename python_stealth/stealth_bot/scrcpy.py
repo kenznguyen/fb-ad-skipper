@@ -37,7 +37,9 @@ TUNNEL_ENABLE = "1"
 TYPE_BACK_OR_SCREEN_ON = 4
 TYPE_INJECT_TOUCH_EVENT = 2
 ACTION_DOWN, ACTION_UP, ACTION_MOVE = 0, 1, 2
-POINTER_GENERIC_FINGER = (1 << 64) - 2  # -2 dạng unsigned 64-bit
+# scrcpy dùng VIRTUAL_FINGER (-3) cho tap chuột giả; server ép buttons=0
+# với mọi touch, nên dùng -3 + buttons=0 để khớp client chính chủ.
+POINTER_VIRTUAL_FINGER = (1 << 64) - 3  # -3 dạng unsigned 64-bit
 PRESSURE_ONE = 0xFFFF
 
 
@@ -316,7 +318,7 @@ class ScrcpyClient:
         msg = bytearray(32)
         msg[0] = TYPE_INJECT_TOUCH_EVENT
         msg[1] = action
-        msg[2:10] = POINTER_GENERIC_FINGER.to_bytes(8, "big")
+        msg[2:10] = POINTER_VIRTUAL_FINGER.to_bytes(8, "big")
         msg[10:14] = int(x).to_bytes(4, "big", signed=True)
         msg[14:18] = int(y).to_bytes(4, "big", signed=True)
         # 18:22 là Position.screenWidth/screenHeight, ghi ở `_touch()`.
@@ -334,17 +336,17 @@ class ScrcpyClient:
     def tap(self, x: int, y: int, hold_ms: int = 70) -> None:
         x = int(max(0, min(self.width - 1, x)))
         y = int(max(0, min(self.height - 1, y)))
-        self._send(self._touch(ACTION_DOWN, x, y, buttons=1))
+        self._send(self._touch(ACTION_DOWN, x, y, buttons=0))
         time.sleep(max(0.02, hold_ms / 1000.0))
         self._send(self._touch(ACTION_UP, x, y, buttons=0))
 
     def swipe(self, x1: int, y1: int, x2: int, y2: int, duration_ms: int = 320, steps: int = 10) -> None:
-        self._send(self._touch(ACTION_DOWN, int(x1), int(y1), buttons=1))
+        self._send(self._touch(ACTION_DOWN, int(x1), int(y1), buttons=0))
         for i in range(1, steps + 1):
             ratio = i / steps
             x = x1 + (x2 - x1) * ratio
             y = y1 + (y2 - y1) * ratio
-            self._send(self._touch(ACTION_MOVE, int(x), int(y), buttons=1))
+            self._send(self._touch(ACTION_MOVE, int(x), int(y), buttons=0))
             time.sleep(max(0.01, duration_ms / 1000.0 / steps))
         self._send(self._touch(ACTION_UP, int(x2), int(y2), buttons=0))
 
