@@ -6,8 +6,10 @@ import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Rect
 import android.media.AudioManager
 import android.os.Build
@@ -54,6 +56,10 @@ class FlickAdSkipperService : AccessibilityService() {
         const val EXTRA_LAST_SKIP = "last_skip_time"
         const val EXTRA_LOG_LINE = "log_line"
 
+        // Công tắc bật/tắt module FlickJoy (chỉ ảnh hưởng app này).
+        const val ACTION_MODULE_TOGGLE = "com.personal.flickadskipper.MODULE_TOGGLE"
+        const val EXTRA_MODULE_ENABLED = "module_enabled"
+
         const val TARGET = "com.popreels.dramas"
 
         @Volatile
@@ -73,6 +79,10 @@ class FlickAdSkipperService : AccessibilityService() {
     private val NOTIFICATION_ID = 1
     private val FOREGROUND_CHANNEL_ID = "flickjoy_ad_skipper"
     private var foregroundStarted = false
+
+    // Nhận lệnh bật/tắt từ MainActivity của chính app này.
+    private var toggleReceiver: BroadcastReceiver? = null
+    private var toggleReceiverRegistered = false
 
     // Trạng thái phiên xem drama (giống nguyên tắc bản game).
     private enum class Phase { IDLE, SESSION_ACTIVE, AD_CONTEXT, RESTARTING }
@@ -177,12 +187,23 @@ class FlickAdSkipperService : AccessibilityService() {
         stealthNetwork = NetworkAwareness(applicationContext)
         notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         ensureForegroundChannel()
+        registerToggleReceiver()
         lastProgressAt = System.currentTimeMillis()
-        Log.i(TAG, "FlickJoy Ad Skipper đã khởi động (pid=${android.os.Process.myPid()})")
+        Log.i(TAG, "FlickJoy Ad Skipper đã khởi động (pid=${android.os.Process.myPid()}, bật=${isEnabled()})")
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        // Module đang tắt: không đăng foreground, không chạy tick, không xử lý sự kiện.
+        // Service vẫn được hệ thống bind lại, nhưng ở trạng thái "nghỉ" hoàn toàn.
+        if (!isEnabled()) {
+            isRunning = false
+            handler.removeCallbacksAndMessages(null)
+            stopForegroundIfNeeded()
+            Log.i(TAG, "Module FlickJoy đang tắt — service nghỉ (pid=${android.os.Process.myPid()})")
+            sendBroadcastUpdate()
+            return
+        }
         val info = serviceInfo ?: AccessibilityServiceInfo()
         info.eventTypes = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or
                 AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
@@ -212,6 +233,7 @@ class FlickAdSkipperService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         restoreVolume()
         stopForegroundIfNeeded()
+        unregisterToggleReceiver()
         if (::stealthNetwork.isInitialized) stealthNetwork.unregister()
         Log.i(TAG, "FlickJoy Ad Skipper đã dừng (pid=${android.os.Process.myPid()})")
     }
@@ -222,11 +244,80 @@ class FlickAdSkipperService : AccessibilityService() {
         handler.removeCallbacksAndMessages(null)
         restoreVolume()
         stopForegroundIfNeeded()
+        unregisterToggleReceiver()
         if (::stealthNetwork.isInitialized) stealthNetwork.unregister()
         Log.w(TAG, "FlickJoy Ad Skipper bị gián đoạn (pid=${android.os.Process.myPid()})")
     }
 
     private fun isEnabled(): Boolean = prefs.getBoolean(KEY_SERVICE_ENABLED, true)
+
+    // ---------------------------------------------------------------------
+    // Công tắc bật/tắt module — chỉ áp dụng cho FlickJoy.
+    // Khi tắt: dừng foreground, dừng tick, hủy mọi thao tác và stopSelf().
+    // Hệ thống có thể bind lại service, nhưng onServiceConnected sẽ giữ ở trạng
+    // thái nghỉ cho đến khi người dùng bật lại từ MainActivity.
+    // ---------------------------------------------------------------------
+
+    private fun registerToggleReceiver() {
+        if (toggleReceiverRegistered) return
+        toggleReceiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                if (intent?.action != ACTION_MODULE_TOGGLE) return
+                val enabled = intent.getBooleanExtra(EXTRA_MODULE_ENABLED, isEnabled())
+                if (enabled) enableModule() else disableModule()
+            }
+        }
+        val filter = IntentFilter(ACTION_MODULE_TOGGLE)
+        val receiver = toggleReceiver ?: return
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(receiver, filter)
+            }
+            toggleReceiverRegistered = true
+        } catch (e: Exception) {
+            Log.w(TAG, "Đăng ký receiver công tắc lỗi: ${e.message}")
+            toggleReceiver = null
+        }
+    }
+
+    private fun unregisterToggleReceiver() {
+        if (!toggleReceiverRegistered) return
+        try {
+            toggleReceiver?.let { unregisterReceiver(it) }
+        } catch (_: Exception) {
+        }
+        toggleReceiverRegistered = false
+        toggleReceiver = null
+    }
+
+    private fun enableModule() {
+        if (!isEnabled()) {
+            prefs.edit().putBoolean(KEY_SERVICE_ENABLED, true).apply()
+        }
+        Log.i(TAG, "Bật module FlickJoy — kích hoạt lại automation")
+        isRunning = true
+        resetRuntimeState()
+        handler.removeCallbacks(tickRunnable)
+        handler.postDelayed(tickRunnable, randBetween(350, 700))
+        ensureForeground()
+        log("✅ FlickJoy Ad Skipper sẵn sàng (pid=${android.os.Process.myPid()})")
+        sendBroadcastUpdate()
+    }
+
+    private fun disableModule() {
+        Log.i(TAG, "Tắt module FlickJoy — dừng service hoàn toàn")
+        isRunning = false
+        deactivateSession("module tắt")
+        handler.removeCallbacksAndMessages(null)
+        restoreVolume()
+        stopForegroundIfNeeded()
+        unregisterToggleReceiver()
+        sendBroadcastUpdate()
+        stopSelf()
+    }
 
     private fun markProgress() {
         lastProgressAt = System.currentTimeMillis()

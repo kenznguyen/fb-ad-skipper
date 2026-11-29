@@ -93,7 +93,18 @@ class MainActivity : AppCompatActivity() {
         switchEnabled.setOnCheckedChangeListener { _, isChecked ->
             if (suppressToggleSave) return@setOnCheckedChangeListener
             prefs.edit().putBoolean(FlickAdSkipperService.KEY_SERVICE_ENABLED, isChecked).apply()
-            val msg = if (isChecked) "Đã bật tự động" else "Đã tắt tự động (service vẫn chạy nền)"
+
+            // Gửi lệnh tới service của CHÍNH app này (không ảnh hưởng module game).
+            val toggle = Intent(FlickAdSkipperService.ACTION_MODULE_TOGGLE)
+                .setPackage(packageName)
+                .putExtra(FlickAdSkipperService.EXTRA_MODULE_ENABLED, isChecked)
+            sendBroadcast(toggle)
+
+            val msg = if (isChecked) {
+                "Đã bật FlickJoy Ad Skipper"
+            } else {
+                "Đã tắt FlickJoy Ad Skipper (service đã dừng)"
+            }
             Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
         }
     }
@@ -194,7 +205,7 @@ class MainActivity : AppCompatActivity() {
         startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         Toast.makeText(
             this,
-            "Tìm \"FB Ad Skipper\" và bật nó lên",
+            "Tìm \"FlickJoy Ad Skipper\" và bật nó lên",
             Toast.LENGTH_LONG
         ).show()
     }
