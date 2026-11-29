@@ -75,6 +75,15 @@ class FlickAdSkipperService : AccessibilityService() {
     // thường ("Nhận ít hơn") để không rơi vào vòng lặp QC nhân đôi vô hạn.
     private var doubleClaimCount = 0
     private val MAX_DOUBLE_CLAIMS = 3
+
+    // Nhiệm vụ hàng ngày: chỉ bật sau khi người dùng chuyển từ MainActivity
+    // sang tab "Nhiệm vụ" (tab_task được chọn / có node "Thưởng hằng ngày").
+    private enum class ScreenKind { MAIN, TASK, OTHER }
+    private var previousScreenKind = ScreenKind.OTHER
+    private var dailyTaskActive = false
+    private var nextTaskClaimAt = 0L
+    private var lastTaskClaimKey: String? = null
+    private var lastTaskClaimTime = 0L
     private var nextBackAt = 0L
     private var nextDenyAt = 0L
     private var nextRestartAllowedAt = 0L
@@ -245,6 +254,8 @@ class FlickAdSkipperService : AccessibilityService() {
         externalBurstCount = 0
         externalBurstStart = 0L
         doubleClaimCount = 0
+        dailyTaskActive = false
+        previousScreenKind = ScreenKind.OTHER
     }
 
     private fun resetRuntimeState() {
@@ -255,12 +266,100 @@ class FlickAdSkipperService : AccessibilityService() {
         lastAdStart = 0L
         pendingAdCloseAt = 0L
         doubleClaimCount = 0
+        dailyTaskActive = false
+        previousScreenKind = ScreenKind.OTHER
     }
 
     private fun skippedByAdCheck(now: Long, what: String) {
         if (now < nextLogSkipAt) return
         nextLogSkipAt = now + 10_000L
         Log.d(TAG, "Bỏ qua $what: không có ngữ cảnh quảng cáo đáng tin cậy")
+    }
+
+    // ---------------------------------------------------------------------
+    // Màn hình nhiệm vụ hàng ngày (tab trong MainActivity)
+    // ---------------------------------------------------------------------
+
+    /** tab_task được chọn hoặc đang thấy nhóm "Thưởng hằng ngày". */
+    private fun isTaskTabVisible(root: AccessibilityNodeInfo): Boolean {
+        try {
+            val tab = root.findAccessibilityNodeInfosByViewId(
+                "com.popreels.dramas:id/tab_task"
+            ).firstOrNull { it.isVisibleToUser && it.isSelected }
+            if (tab != null) return true
+        } catch (_: Exception) {
+        }
+        val texts = collectTexts(root, 200)
+        return texts.any {
+            it == "Thưởng hằng ngày" || it == "Điểm danh hằng ngày" ||
+                    it.contains("Thưởng hằng ngày")
+        }
+    }
+
+    private fun currentScreenKind(root: AccessibilityNodeInfo, cls: String?): ScreenKind {
+        val c = cls?.lowercase() ?: ""
+        if (!c.contains("mainactivity")) return ScreenKind.OTHER
+        return if (isTaskTabVisible(root)) ScreenKind.TASK else ScreenKind.MAIN
+    }
+
+    /**
+     * Chỉ bật tự nhận khi người dùng chuyển MAIN -> TASK. Mở app thẳng vào TASK
+     * (previous = OTHER) thì KHÔNG bật. Khi QC mở ra thì vẫn giữ trạng thái để
+     * quay lại nhận thưởng sau khi QC đóng.
+     */
+    private fun updateTaskScreenState(root: AccessibilityNodeInfo, cls: String?, now: Long) {
+        val kind = currentScreenKind(root, cls)
+        if (kind == ScreenKind.TASK && previousScreenKind == ScreenKind.MAIN) {
+            dailyTaskActive = true
+            Log.i(TAG, "Đã vào màn hình nhiệm vụ hàng ngày — bật tự nhận thưởng")
+        } else if (kind != ScreenKind.TASK && dailyTaskActive && !hasReliableAdContext(now)) {
+            dailyTaskActive = false
+            Log.i(TAG, "Đã rời màn hình nhiệm vụ — tắt tự nhận thưởng")
+        }
+        previousScreenKind = kind
+    }
+
+    private fun nodeKey(id: String, node: AccessibilityNodeInfo): String {
+        val r = Rect()
+        node.getBoundsInScreen(r)
+        return "$id@${r.centerX()},${r.centerY()}"
+    }
+
+    /**
+     * Nhận thưởng các nhiệm vụ hằng ngày:
+     * - mTVGetDurationReward: nhóm "Thưởng hằng ngày" (xem thêm N tập/phút).
+     * - mTVCountDown: nhóm "Điểm danh hằng ngày".
+     * KHÔNG đụng mTVPlayAd ("Thưởng quảng cáo") và nút "Đã nhận".
+     */
+    private fun scanDailyTasks(root: AccessibilityNodeInfo, now: Long) {
+        if (!dailyTaskActive || now < nextTaskClaimAt) return
+        val ids = listOf(
+            "com.popreels.dramas:id/mTVGetDurationReward",
+            "com.popreels.dramas:id/mTVCountDown"
+        )
+        for (id in ids) {
+            val nodes = try {
+                root.findAccessibilityNodeInfosByViewId(id)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            for (node in nodes) {
+                if (!node.isVisibleToUser || !node.isEnabled) continue
+                if (normalize(node.text?.toString()) != "nhận") continue
+                val key = nodeKey(id, node)
+                if (key == lastTaskClaimKey && now - lastTaskClaimTime < 15_000L) continue
+                if (tapNode(node)) {
+                    nextTaskClaimAt = now + randBetween(2000, 4000)
+                    lastTaskClaimKey = key
+                    lastTaskClaimTime = now
+                    // Nút nhận có thể mở ngay QC — ghi nhận ngữ cảnh.
+                    noteAdContext(now)
+                    markProgress()
+                    log("Đã nhận thưởng nhiệm vụ hàng ngày FlickJoy")
+                    return
+                }
+            }
+        }
     }
 
     // ---------------------------------------------------------------------
@@ -280,6 +379,7 @@ class FlickAdSkipperService : AccessibilityService() {
             if (pkg == TARGET) {
                 activateSession(now)
                 val cls = lastWindowClass ?: root.className?.toString()
+                updateTaskScreenState(root, cls, now)
                 processFlick(root, cls, now)
             } else {
                 if (isSessionLive() && !hasReliableAdContext(now)) {
@@ -362,6 +462,8 @@ class FlickAdSkipperService : AccessibilityService() {
             claimReward(root, now)
             return
         }
+
+        if (dailyTaskActive) scanDailyTasks(root, now)
 
         phase = Phase.SESSION_ACTIVE
         markProgress()
@@ -785,6 +887,8 @@ class FlickAdSkipperService : AccessibilityService() {
         phase = Phase.IDLE
         lastWindowClass = null
         doubleClaimCount = 0
+        dailyTaskActive = false
+        previousScreenKind = ScreenKind.OTHER
         nextProcessAt = System.currentTimeMillis() + randBetween(3000, 5000)
         markProgress()
     }
