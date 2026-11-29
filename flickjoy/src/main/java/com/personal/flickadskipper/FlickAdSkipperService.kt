@@ -79,11 +79,15 @@ class FlickAdSkipperService : AccessibilityService() {
     // Nhiệm vụ hàng ngày: chỉ bật sau khi người dùng chuyển từ MainActivity
     // sang tab "Nhiệm vụ" (tab_task được chọn / có node "Thưởng hằng ngày").
     private enum class ScreenKind { MAIN, TASK, OTHER }
+    private enum class TaskGroup { DAILY, AD_REWARD }
     private var previousScreenKind = ScreenKind.OTHER
     private var dailyTaskActive = false
     private var nextTaskClaimAt = 0L
     private var lastTaskClaimKey: String? = null
     private var lastTaskClaimTime = 0L
+    // Luân phiên khắt khe: DAILY -> AD_REWARD -> DAILY...
+    private var nextTaskGroup = TaskGroup.DAILY
+    private var dailyRotationIndex = 0
     private var nextBackAt = 0L
     private var nextDenyAt = 0L
     private var nextRestartAllowedAt = 0L
@@ -262,6 +266,8 @@ class FlickAdSkipperService : AccessibilityService() {
         doubleClaimCount = 0
         dailyTaskActive = false
         previousScreenKind = ScreenKind.OTHER
+        nextTaskGroup = TaskGroup.DAILY
+        dailyRotationIndex = 0
     }
 
     private fun resetRuntimeState() {
@@ -274,6 +280,8 @@ class FlickAdSkipperService : AccessibilityService() {
         doubleClaimCount = 0
         dailyTaskActive = false
         previousScreenKind = ScreenKind.OTHER
+        nextTaskGroup = TaskGroup.DAILY
+        dailyRotationIndex = 0
     }
 
     private fun skippedByAdCheck(now: Long, what: String) {
@@ -332,20 +340,38 @@ class FlickAdSkipperService : AccessibilityService() {
     }
 
     /**
-     * Nhận thưởng trên tab Nhiệm vụ:
-     * - mTVGetDurationReward: "Thưởng hằng ngày" (xem thêm N tập/phút).
-     * - mTVCountDown: "Điểm danh hằng ngày".
-     * - mTVPlayAd: "Thưởng quảng cáo" — bấm rồi xem QC, sau đó nhận thưởng
-     *   qua popup "Đã tích lũy" (luồng NHÂN ĐÔI/Nhận ít hơn hiện có).
-     * Bỏ qua nút "Đã nhận".
+     * Nhận thưởng trên tab Nhiệm vụ, LUÂN PHIÊN không bấm đồng thời:
+     * - DAILY ("Thưởng hằng ngày"): mTVGetDurationReward + mTVTimeDifference,
+     *   đều là nút bấm khi text `Nhận` khả dụng; round-robin trong nhóm.
+     * - AD_REWARD ("Thưởng quảng cáo"): mTVPlayAd — bấm rồi xem QC, sau đó
+     *   nhận thưởng qua popup "Đã tích lũy" (NHÂN ĐÔI/Nhận ít hơn hiện có).
+     * Mỗi chu kỳ tối đa 1 claim. Nhóm đang đến trống -> fallback nhóm kia.
+     * Bỏ qua "Đã nhận", node không khả dụng, per-key cooldown.
      */
     private fun scanDailyTasks(root: AccessibilityNodeInfo, now: Long) {
         if (!dailyTaskActive || now < nextTaskClaimAt) return
-        val ids = listOf(
-            "com.popreels.dramas:id/mTVGetDurationReward",
-            "com.popreels.dramas:id/mTVCountDown",
-            "com.popreels.dramas:id/mTVPlayAd"
-        )
+
+        val order = if (nextTaskGroup == TaskGroup.AD_REWARD) {
+            listOf(TaskGroup.AD_REWARD, TaskGroup.DAILY)
+        } else {
+            listOf(TaskGroup.DAILY, TaskGroup.AD_REWARD)
+        }
+        for (group in order) {
+            if (tryClaimFromGroup(root, group, now)) return
+        }
+    }
+
+    private fun tryClaimFromGroup(root: AccessibilityNodeInfo, group: TaskGroup, now: Long): Boolean {
+        val ids = when (group) {
+            TaskGroup.DAILY -> listOf(
+                "com.popreels.dramas:id/mTVGetDurationReward",
+                "com.popreels.dramas:id/mTVTimeDifference"
+            )
+            TaskGroup.AD_REWARD -> listOf("com.popreels.dramas:id/mTVPlayAd")
+        }
+
+        // Gom các node khả dụng cho nhóm.
+        val candidates = mutableListOf<Pair<String, AccessibilityNodeInfo>>()
         for (id in ids) {
             val nodes = try {
                 root.findAccessibilityNodeInfosByViewId(id)
@@ -355,29 +381,41 @@ class FlickAdSkipperService : AccessibilityService() {
             for (node in nodes) {
                 if (!node.isVisibleToUser || !node.isEnabled) continue
                 if (normalize(node.text?.toString()) != "nhận") continue
-                val key = nodeKey(id, node)
-                // Nút thưởng QC cần cooldown dài hơn, tránh bấm lại ngay sau
-                // khi QC vừa đóng rồi quay vào vòng lặp xem QC liên tục.
-                val keyCooldown = if (id.endsWith("mTVPlayAd")) 45_000L else 15_000L
-                if (key == lastTaskClaimKey && now - lastTaskClaimTime < keyCooldown) continue
-                if (tapNode(node)) {
-                    nextTaskClaimAt = now + randBetween(2000, 4000) +
-                            if (Math.random() < 0.15) randBetween(500, 1500) else 0L
-                    lastTaskClaimKey = key
-                    lastTaskClaimTime = now
-                    // Nút nhận có thể mở ngay QC — ghi nhận ngữ cảnh.
-                    noteAdContext(now)
-                    markProgress()
-                    val msg = if (id.endsWith("mTVPlayAd")) {
-                        "Đã bấm Nhận thưởng quảng cáo FlickJoy — đang chờ QC"
-                    } else {
-                        "Đã nhận thưởng nhiệm vụ hàng ngày FlickJoy"
-                    }
-                    log(msg)
-                    return
-                }
+                candidates.add(Pair(id, node))
             }
         }
+        if (candidates.isEmpty()) return false
+
+        // Round-robin trong nhóm + bỏ node đang cooldown.
+        val keyCooldown = if (group == TaskGroup.AD_REWARD) 45_000L else 15_000L
+        val size = candidates.size
+        val start = dailyRotationIndex.mod(size)
+        for (offset in 0 until size) {
+            val idx = (start + offset).mod(size)
+            val (id, node) = candidates[idx]
+            val key = nodeKey(id, node)
+            if (key == lastTaskClaimKey && now - lastTaskClaimTime < keyCooldown) continue
+            if (tapNode(node)) {
+                nextTaskClaimAt = now + randBetween(2000, 4000) +
+                        if (Math.random() < 0.15) randBetween(500, 1500) else 0L
+                lastTaskClaimKey = key
+                lastTaskClaimTime = now
+                dailyRotationIndex = (idx + 1).mod(size)
+                // Nút nhận có thể mở ngay QC — ghi nhận ngữ cảnh.
+                noteAdContext(now)
+                markProgress()
+                // Luân phiên: claim xong nhóm này -> sang nhóm kia.
+                nextTaskGroup = if (group == TaskGroup.DAILY) TaskGroup.AD_REWARD else TaskGroup.DAILY
+                val msg = if (group == TaskGroup.AD_REWARD) {
+                    "Đã bấm Nhận thưởng quảng cáo FlickJoy — đang chờ QC"
+                } else {
+                    "Đã nhận thưởng nhiệm vụ hàng ngày FlickJoy"
+                }
+                log(msg)
+                return true
+            }
+        }
+        return false
     }
 
     // ---------------------------------------------------------------------
@@ -954,6 +992,8 @@ class FlickAdSkipperService : AccessibilityService() {
         doubleClaimCount = 0
         dailyTaskActive = false
         previousScreenKind = ScreenKind.OTHER
+        nextTaskGroup = TaskGroup.DAILY
+        dailyRotationIndex = 0
         nextProcessAt = System.currentTimeMillis() + randBetween(3000, 5000)
         markProgress()
     }
