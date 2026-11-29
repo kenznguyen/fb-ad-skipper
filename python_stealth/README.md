@@ -28,6 +28,10 @@ python -m stealth_bot --target flickjoy --serial localhost:39771 --duration 600
 
 # Không muốn focus lại app AntiGem
 python -m stealth_bot --target flickjoy --serial localhost:39771 --no-restore-focus
+
+# StoryBlast (com.story.blast.video.play)
+python -m stealth_bot --target storyblast --serial localhost:39771 --dry-run --debug
+python -m stealth_bot --target storyblast --serial localhost:39771 --duration 600
 ```
 
 Chạy từ thư mục `python_stealth/` (hoặc đặt `PYTHONPATH` tới thư mục này).
@@ -40,7 +44,7 @@ python3 selftest.py
 
 ## Template nhận diện
 
-Bot đọc ảnh trong `--templates` (mặc định `templates/`). **Tên file (không đuôi) là loại nút**:
+Bot đọc ảnh trong `--templates`. Nếu không truyền, mặc định theo target: FlickJoy/game dùng `templates/`, StoryBlast dùng `templates/storyblast/`. **Tên file (không đuôi) là loại nút**:
 
 | Tên file | Ý nghĩa |
 |----------|---------|
@@ -50,12 +54,12 @@ Bot đọc ảnh trong `--templates` (mặc định `templates/`). **Tên file (
 | `claim.png` | nút `Nhận` / nhận thưởng ngày |
 | `reward.png` | nút nhận thưởng trong game |
 
-Cắt vùng nút từ `frame.png` ở trên, lưu vào `templates/`. Có thể có nhiều ảnh cho cùng một loại (`close_1.png`, `close_2.png`, `close_03.png` đều gom vào nhóm `close`). Ngoài template, bot còn có heuristic tìm nút X tròn ở góc màn hình và phát hiện banh vàng/xanh ngọc bằng HSV (cho module game).
+Cắt vùng nút từ `frame.png` ở trên, lưu vào thư mục template tương ứng. Có thể có nhiều ảnh cho cùng một loại (`close_1.png`, `close_2.png`, `close_03.png` đều gom vào nhóm `close`). StoryBlast dùng chung nhịp `claim`/`close`/no-fill; nếu app có popup nhân đôi thì thêm `double*.png`/`less*.png` vào `templates/storyblast/` để bật rule tương tự FlickJoy. Ngoài template, bot còn có heuristic tìm nút X tròn ở góc màn hình và phát hiện banh vàng/xanh ngọc bằng HSV (cho module game).
 
 ## Cơ chế Stealth (độc lập với nhận diện)
 
 - `stealth.py`: nhịp ngẫu nhiên theo từng loại hành động (`tap` 140–380ms, `claim` 1.8–4.5s, **`ad` tối thiểu 35s**), jitter toạ độ ±8px, đôi khi "do dự" 0.7–2.4s, nghỉ sau 120 hành động, backoff khi thất bại.
-- Chiến lược FlickJoy áp đúng rule: `NHÂN ĐÔI` tối đa **3 lần cho mỗi task**, sau đó bấm `Nhận ít hơn` và reset bộ đếm của task đó.
+- Chiến lược FlickJoy/StoryBlast áp chung rule no-fill: 3 lần QC không tải liên tiếp thì nghỉ 300s. FlickJoy áp thêm `NHÂN ĐÔI` tối đa **3 lần cho mỗi task**, rồi `Nhận ít hơn` và reset bộ đếm; StoryBlast chỉ áp rule đó khi có template `double`/`less`.
 - Không có resource-id, không biết package đích trong policy — policy chỉ nhận "chuẩn bị bấm loại gì".
 
 ## Giao thức scrcpy dùng

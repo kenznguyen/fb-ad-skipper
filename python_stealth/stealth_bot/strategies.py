@@ -65,6 +65,11 @@ class FlickJoyStrategy(BaseStrategy):
         no_fill_backoff: float = 30.0,
         no_fill_limit: int = 3,
         no_fill_long_backoff: float = 300.0,
+        package: str = "com.popreels.dramas",
+        reward_activity_keys: tuple[str, ...] = ("TaskGZActivity", "congratulation"),
+        ad_web_keys: tuple[str, ...] = (
+            "TTFullWebActivity", "Pangle", "bytedance", "OceanEngine",
+        ),
     ):
         super().__init__(vision, debug)
         # Một task = một popup; đếm chung cho mọi biến thể template của nút
@@ -85,6 +90,10 @@ class FlickJoyStrategy(BaseStrategy):
         self.no_fill_streak = 0
         self.pending_reward_at = 0.0
         self.no_fill_until = 0.0
+        # App-specific gate: strategy không tự bấm khi focus đang ở app khác.
+        self.package = package
+        self.reward_activity_keys = reward_activity_keys
+        self.ad_web_keys = ad_web_keys
 
     def _reset_pending(self) -> None:
         self.pending_reward_at = 0.0
@@ -126,12 +135,9 @@ class FlickJoyStrategy(BaseStrategy):
         # Chỉ tác động khi FlickJoy (hoặc web ad của nó) đang có focus. Không
         # bao giờ bấm vào màn hình ai.antigem dù vision có nhận nhầm template.
         if foreground:
-            is_ad_web = any(
-                key in foreground
-                for key in ("TTFullWebActivity", "Pangle", "bytedance", "OceanEngine")
-            )
-            is_flick = "com.popreels.dramas" in foreground or is_ad_web
-            if not is_flick:
+            is_ad_web = any(key in foreground for key in self.ad_web_keys)
+            is_target = self.package in foreground or is_ad_web
+            if not is_target:
                 # Không tin vision khi focus đang ở app khác: scrcpy có thể
                 # giữ frame cũ của popup trong lúc chuyển màn hình.
                 head = foreground.splitlines()[0] if foreground else ""
@@ -144,8 +150,12 @@ class FlickJoyStrategy(BaseStrategy):
                     self._say("web ad fullscreen → back()")
                     return Action("back", reason="web_ad", stealth_kind="ad")
                 return None
+            # FlickJoy chỉ nhận thưởng trên popup chúc mừng. Với app không có
+            # activity popup riêng (StoryBlast), để trống tuple → mọi màn hình
+            # của package đều được phép nhận thưởng.
             on_reward = (
-                "TaskGZActivity" in foreground or "congratulation" in foreground
+                not self.reward_activity_keys
+                or any(key in foreground for key in self.reward_activity_keys)
             )
         else:
             on_reward = True
@@ -227,6 +237,21 @@ class FlickJoyStrategy(BaseStrategy):
             return Action("tap", button.x, button.y, "claim", "claim", button.w, button.h)
 
         return None
+
+
+class StoryBlastStrategy(FlickJoyStrategy):
+    """StoryBlast (`com.story.blast.video.play`): dùng chung nhịp QC/no-fill.
+
+    Khác FlickJoy: không ép activity popup cụ thể, nên template `claim`/`reward`
+    (và `double`/`less` nếu có) được xử lý trên mọi màn hình của package.
+    """
+
+    PACKAGE = "com.story.blast.video.play"
+
+    def __init__(self, vision: Vision, debug: bool = False, **kwargs):
+        kwargs.setdefault("package", self.PACKAGE)
+        kwargs.setdefault("reward_activity_keys", ())
+        super().__init__(vision, debug, **kwargs)
 
 
 class GameStrategy(BaseStrategy):

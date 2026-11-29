@@ -14,11 +14,11 @@ import numpy as np
 from PIL import Image
 
 from stealth_bot.adb import Adb
-from stealth_bot.cli import build_parser
+from stealth_bot.cli import PACKAGES, TARGET_TEMPLATES, build_parser
 from stealth_bot.scrcpy import _scaled_size
 from stealth_bot.stealth import StealthConfig, StealthPolicy
-from stealth_bot.strategies import FlickJoyStrategy
-from stealth_bot.vision import Vision
+from stealth_bot.strategies import FlickJoyStrategy, StoryBlastStrategy
+from stealth_bot.vision import Detection, Vision
 
 
 def check_template_groups() -> None:
@@ -98,7 +98,30 @@ def check_cli_defaults() -> None:
     assert args.claim_cooldown == 90.0, args.claim_cooldown
     assert args.no_fill_limit == 3, args.no_fill_limit
     assert args.no_fill_long_backoff == 300.0, args.no_fill_long_backoff
+    assert args.templates is None, args.templates
+    assert PACKAGES["storyblast"] == "com.story.blast.video.play", PACKAGES
+    assert TARGET_TEMPLATES["storyblast"] == "templates/storyblast", TARGET_TEMPLATES
     print("✓ CLI mặc định: cooldown 90s, no-fill 3 lần, nghỉ dài 300s")
+
+
+def check_storyblast_gate() -> None:
+    class RewardVision:
+        def match(self, frame, kind):
+            if kind == "claim":
+                return [Detection("claim", 100, 200, 20, 20, 0.9)]
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    story = StoryBlastStrategy(RewardVision(), claim_cooldown=0.0)  # type: ignore[arg-type]
+    action = story.decide(None, "com.story.blast.video.play/com.story.blast.MainActivity")
+    assert action is not None and action.reason == "claim", action
+    assert story.decide(None, "ai.antigem/.MainActivity") is None
+
+    flick = FlickJoyStrategy(RewardVision(), claim_cooldown=0.0)  # type: ignore[arg-type]
+    assert flick.decide(None, "com.story.blast.video.play/...") is None
+    print("✓ StoryBlast chỉ bấm khi package com.story.blast.video.play có focus")
 
 
 def check_no_fill_circuit_breaker() -> None:
@@ -149,6 +172,7 @@ def main() -> int:
     check_ncc_no_wraparound()
     check_size_aware_jitter()
     check_cli_defaults()
+    check_storyblast_gate()
     check_no_fill_circuit_breaker()
     check_display_size_parse()
     check_scaled_size()

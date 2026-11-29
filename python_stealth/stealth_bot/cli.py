@@ -9,20 +9,33 @@ import time
 from .adb import Adb
 from .scrcpy import ScrcpyClient
 from .stealth import StealthConfig, StealthPolicy
-from .strategies import FlickJoyStrategy, GameStrategy
+from .strategies import FlickJoyStrategy, GameStrategy, StoryBlastStrategy
 from .vision import Vision, imwrite
 
 PACKAGES = {
     "flickjoy": "com.popreels.dramas",
     "game": "com.popreels.dramas",  # đổi nếu game dùng package khác
+    "storyblast": "com.story.blast.video.play",
+}
+
+# Mỗi target có thư mục template riêng để ảnh của app này không làm nhiễu app kia.
+TARGET_TEMPLATES = {
+    "flickjoy": "templates",
+    "game": "templates",
+    "storyblast": "templates/storyblast",
 }
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Stealth bot: scrcpy + NumPy/Pillow, không dùng Accessibility")
-    parser.add_argument("--target", choices=("flickjoy", "game"), default="flickjoy")
+    parser.add_argument(
+        "--target", choices=("flickjoy", "storyblast", "game"), default="flickjoy"
+    )
     parser.add_argument("--serial", default=None, help="adb serial, ví dụ localhost:39771")
-    parser.add_argument("--templates", default="templates", help="thư mục ảnh mẫu (tên file = kind)")
+    parser.add_argument(
+        "--templates", default=None,
+        help="thư mục ảnh mẫu (mặc định theo --target; tên file = kind)",
+    )
     parser.add_argument("--threshold", type=float, default=0.78)
     parser.add_argument("--max-size", type=int, default=960)
     parser.add_argument("--bitrate", type=int, default=2_000_000)
@@ -70,7 +83,8 @@ def main(argv=None) -> int:
     if args.serial is None and len(devices) == 1:
         adb.serial = devices[0]
 
-    vision = Vision(args.templates, threshold=args.threshold, debug=args.debug)
+    templates_dir = args.templates or TARGET_TEMPLATES[args.target]
+    vision = Vision(templates_dir, threshold=args.threshold, debug=args.debug)
     config = StealthConfig(debug=args.debug)
     policy = StealthPolicy(config)
 
@@ -84,17 +98,24 @@ def main(argv=None) -> int:
     client.start()
     policy.screen = (client.width, client.height)
 
-    strategy = (
-        FlickJoyStrategy(
+    if args.target == "flickjoy":
+        strategy = FlickJoyStrategy(
             vision,
             args.debug,
             claim_cooldown=args.claim_cooldown,
             no_fill_limit=args.no_fill_limit,
             no_fill_long_backoff=args.no_fill_long_backoff,
         )
-        if args.target == "flickjoy"
-        else GameStrategy(vision, args.debug)
-    )
+    elif args.target == "storyblast":
+        strategy = StoryBlastStrategy(
+            vision,
+            args.debug,
+            claim_cooldown=args.claim_cooldown,
+            no_fill_limit=args.no_fill_limit,
+            no_fill_long_backoff=args.no_fill_long_backoff,
+        )
+    else:
+        strategy = GameStrategy(vision, args.debug)
 
     started = time.monotonic()
     saved = False
@@ -117,8 +138,11 @@ def main(argv=None) -> int:
             if time.monotonic() >= next_fg_check:
                 try:
                     foreground = adb.foreground()
-                    if args.target == "flickjoy" and "com.popreels.dramas" not in foreground:
-                        visible = adb.visible_windows("com.popreels.dramas")
+                    if (
+                        args.target in ("flickjoy", "storyblast")
+                        and PACKAGES[args.target] not in foreground
+                    ):
+                        visible = adb.visible_windows(PACKAGES[args.target])
                         if visible:
                             foreground += "\n" + visible
                 except Exception:
