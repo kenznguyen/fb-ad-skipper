@@ -26,8 +26,8 @@ import kotlin.math.abs
  * - QC app-open (Pangle TTAppOpenAdActivity): bấm nút close/default_close.
  * - QC thưởng dạng chuỗi "quảng cáo 1/3, 2/3, 3/3": chờ cho đến khi hết chuỗi,
  *   bấm nút X khi xuất hiện, KHÔNG bấm CTA (Xem ngay/Cài đặt/NHÂN ĐÔI).
- * - Popup "Đã tích lũy / Xem quảng cáo để nhân đôi thưởng": bấm "Nhận ít hơn"
- *   để lấy thưởng đã xem, không vào thêm chuỗi QC nhân đôi.
+ * - Popup "Đã tích lũy / Xem quảng cáo để nhân đôi thưởng": bấm "NHÂN ĐÔI"
+ *   tối đa 3 lần/phiên, sau đó bấm "Nhận ít hơn" để thoát vòng QC.
  * - Điều hướng/hộp thoại hệ thống: chỉ can thiệp khi có ngữ cảnh QC đáng tin.
  */
 class FlickAdSkipperService : AccessibilityService() {
@@ -70,6 +70,11 @@ class FlickAdSkipperService : AccessibilityService() {
     private var nextProcessAt = 0L
     private var nextClickAt = 0L
     private var nextClaimAt = 0L
+
+    // Số lần bấm "NHÂN ĐÔI" trong phiên hiện tại. Sau 3 lần thì lấy phần thưởng
+    // thường ("Nhận ít hơn") để không rơi vào vòng lặp QC nhân đôi vô hạn.
+    private var doubleClaimCount = 0
+    private val MAX_DOUBLE_CLAIMS = 3
     private var nextBackAt = 0L
     private var nextDenyAt = 0L
     private var nextRestartAllowedAt = 0L
@@ -227,6 +232,7 @@ class FlickAdSkipperService : AccessibilityService() {
             Log.i(TAG, "Bắt đầu phiên xem FlickJoy")
             externalBurstCount = 0
             externalBurstStart = 0L
+            doubleClaimCount = 0
         }
         phase = Phase.SESSION_ACTIVE
     }
@@ -238,6 +244,7 @@ class FlickAdSkipperService : AccessibilityService() {
         clearAdContext()
         externalBurstCount = 0
         externalBurstStart = 0L
+        doubleClaimCount = 0
     }
 
     private fun resetRuntimeState() {
@@ -247,6 +254,7 @@ class FlickAdSkipperService : AccessibilityService() {
         clearAdContext()
         lastAdStart = 0L
         pendingAdCloseAt = 0L
+        doubleClaimCount = 0
     }
 
     private fun skippedByAdCheck(now: Long, what: String) {
@@ -408,27 +416,68 @@ class FlickAdSkipperService : AccessibilityService() {
 
     private fun claimReward(root: AccessibilityNodeInfo, now: Long) {
         if (now < nextClaimAt) return
+
+        val wantDouble = doubleClaimCount < MAX_DOUBLE_CLAIMS
         var node: AccessibilityNodeInfo? = null
-        try {
-            node = root.findAccessibilityNodeInfosByViewId(
-                "com.popreels.dramas:id/singleCashTv"
-            ).firstOrNull { it.isVisibleToUser }
-        } catch (_: Exception) {
-        }
-        if (node == null) {
-            val nodes = try {
-                root.findAccessibilityNodeInfosByText("Nhận ít hơn")
+        var isDouble = false
+
+        // Ưu tiên NHÂN ĐÔI (tối đa 3 lần/phiên).
+        if (wantDouble) {
+            try {
+                node = root.findAccessibilityNodeInfosByViewId(
+                    "com.popreels.dramas:id/doubleCashBt"
+                ).firstOrNull { it.isVisibleToUser && it.isEnabled }
             } catch (_: Exception) {
-                emptyList()
             }
-            node = nodes.firstOrNull { it.isVisibleToUser }
+            if (node == null) {
+                val nodes = try {
+                    root.findAccessibilityNodeInfosByText("NHÂN ĐÔI")
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                node = nodes.firstOrNull {
+                    it.isVisibleToUser && it.isEnabled && it.isClickable &&
+                            normalize(it.text?.toString()).contains("nhân đôi") &&
+                            !normalize(it.text?.toString()).contains("thưởng")
+                }
+            }
+            isDouble = node != null
+        }
+
+        // Fallback: lấy thưởng thường (cũng dùng khi đã đạt 3 lần nhân đôi).
+        if (node == null) {
+            try {
+                node = root.findAccessibilityNodeInfosByViewId(
+                    "com.popreels.dramas:id/singleCashTv"
+                ).firstOrNull { it.isVisibleToUser && it.isEnabled }
+            } catch (_: Exception) {
+            }
+            if (node == null) {
+                val nodes = try {
+                    root.findAccessibilityNodeInfosByText("Nhận ít hơn")
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                node = nodes.firstOrNull {
+                    it.isVisibleToUser && it.isEnabled &&
+                            normalize(it.text?.toString()) == "nhận ít hơn"
+                }
+            }
         }
         if (node == null) return
+
         if (tapNode(node)) {
             nextClaimAt = now + nextClaimGap()
             phase = Phase.SESSION_ACTIVE
             markProgress()
-            log("Đã nhận thưởng FlickJoy (Nhận ít hơn)")
+            if (isDouble) {
+                doubleClaimCount++
+                // Sau NHÂN ĐÔI app mở ngay chuỗi QC mới — ghi nhận ngữ cảnh.
+                noteAdContext(now)
+                log("Đã bấm NHÂN ĐÔI FlickJoy ($doubleClaimCount/$MAX_DOUBLE_CLAIMS)")
+            } else {
+                log("Đã nhận thưởng FlickJoy (Nhận ít hơn)")
+            }
         }
     }
 
@@ -735,6 +784,7 @@ class FlickAdSkipperService : AccessibilityService() {
         restarting = false
         phase = Phase.IDLE
         lastWindowClass = null
+        doubleClaimCount = 0
         nextProcessAt = System.currentTimeMillis() + randBetween(3000, 5000)
         markProgress()
     }
