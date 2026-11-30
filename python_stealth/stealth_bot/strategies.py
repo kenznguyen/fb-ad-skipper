@@ -99,6 +99,9 @@ class FlickJoyStrategy(BaseStrategy):
         # trong lúc ad đang chạy, và coi việc ad đóng là reward thành công.
         self.passive_ad_activity_keys = passive_ad_activity_keys
         self._in_passive_ad = False
+        # StoryBlast bật auto-chain thì tự bấm claim theo tọa độ/state machine;
+        # không để base strategy bấm lại lần nữa khi có template claim.
+        self.claim_enabled = True
 
     def _reset_pending(self) -> None:
         self.pending_reward_at = 0.0
@@ -187,7 +190,7 @@ class FlickJoyStrategy(BaseStrategy):
 
         doubles = self.vision.match(frame, "double") if on_reward else []
         less = self.vision.match(frame, "less") if on_reward else []
-        claims = self.vision.match(frame, "claim") if on_reward else []
+        claims = self.vision.match(frame, "claim") if on_reward and self.claim_enabled else []
         closes = self.vision.match(frame, "close")
         closes += [
             d for d in self.vision.detect_close_heuristic(frame)
@@ -309,6 +312,13 @@ class StoryBlastStrategy(FlickJoyStrategy):
     )
     SKIP_AFTER = 75.0  # thời điểm dự kiến hết countdown trang 2/2
 
+    # Auto-chain trên tab Clip nhanh: tọa độ device 1080x2400 đã validate.
+    # Template (nếu có) được ưu tiên; không có thì dùng tỷ lệ cố định này.
+    PIGGY_X_RATIO = 970 / 1080
+    PIGGY_Y_RATIO = 547 / 2400
+    CLAIM_X_RATIO = 583 / 1080
+    CLAIM_Y_RATIO = 1503 / 2400
+
     def __init__(self, vision: Vision, debug: bool = False, **kwargs):
         kwargs.setdefault("package", self.PACKAGE)
         kwargs.setdefault("reward_activity_keys", ())
@@ -324,11 +334,69 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self.store_back_delay = kwargs.pop("store_back_delay", 5.0)
         self.skip_retry_interval = kwargs.pop("skip_retry_interval", 10.0)
         self.max_skip_retries = kwargs.pop("max_skip_retries", 3)
+        self.auto_chain = kwargs.pop("auto_chain", True)
+        self.chain_delay = kwargs.pop("chain_delay", 3.0)
+        self.chain_cooldown = kwargs.pop("chain_cooldown", 90.0)
         super().__init__(vision, debug, **kwargs)
+        self.claim_enabled = not self.auto_chain
         self._passive_started_at = 0.0
         self._skip_retries = 0
         self._store_seen = False
         self._store_at = 0.0
+        self._chain_stage = 0          # 0 = chờ Piggy Bank, 1 = chờ Nhận thưởng
+        self._chain_at = 0.0
+        self._chain_until = 0.0
+
+    def _auto_chain(self, frame, foreground: str, now: float) -> Optional[Action]:
+        """Tab Clip nhanh → Piggy Bank → popup 'Phần thưởng!' → Nhận thưởng.
+
+        Chỉ chạm Screen khi package StoryBlast có focus. Template piggy/claim
+        được ưu tiên nếu có; không có thì bấm theo tọa độ đã validate trên
+        1080x2400, scale sang frame scrcpy. Không dùng Accessibility Service.
+        """
+        if not self.auto_chain:
+            return None
+        if not foreground or self.package not in foreground:
+            self._chain_stage = 0
+            return None
+        if any(key in foreground for key in self.ad_web_keys):
+            return None
+        if now < self.no_fill_until or now < self._chain_until:
+            return None
+
+        h, w = frame.shape[:2] if frame is not None else (1066, 480)
+
+        if self._chain_stage == 1:
+            if now - self._chain_at < self.chain_delay:
+                return None
+            claims = self.vision.match(frame, "claim")
+            if claims:
+                button = max(claims, key=lambda d: d.confidence)
+                x, y, bw, bh = button.x, button.y, button.w, button.h
+            else:
+                x, y = int(w * self.CLAIM_X_RATIO), int(h * self.CLAIM_Y_RATIO)
+                bw, bh = 200, 50
+            self._chain_stage = 0
+            self._mark("claim")
+            self.pending_reward_at = now
+            # QC StoryBlast là fullscreen passive: không có nút close trên feed.
+            # Không mở ad_context_until ở đây, nếu không heuristic X sẽ bắn nhầm.
+            self.ad_started_at = now
+            self._chain_until = now + self.chain_cooldown
+            self._say("Clip nhanh → Nhận thưởng (auto)")
+            return Action("tap", x, y, "claim", "claim", bw, bh)
+
+        piggies = self.vision.match(frame, "piggy")
+        if piggies:
+            icon = max(piggies, key=lambda d: d.confidence)
+            x, y, bw, bh = icon.x, icon.y, icon.w, icon.h
+        else:
+            x, y = int(w * self.PIGGY_X_RATIO), int(h * self.PIGGY_Y_RATIO)
+            bw, bh = 100, 100
+        self._chain_stage = 1
+        self._chain_at = now
+        self._say("Clip nhanh → Piggy Bank (auto)")
+        return Action("tap", x, y, "claim", "piggy", bw, bh)
 
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
         now = time.monotonic()
@@ -356,6 +424,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         if in_ad:
             # Giữ base strategy đồng bộ trạng thái QC/no-fill trong lúc ad chạy.
             super().decide(frame, foreground)
+            self._chain_stage = 0
 
             if self._store_seen:
                 # Về lại trang quảng cáo: lúc này nút đóng mới hiện ra.
@@ -401,7 +470,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
             self.ad_context_until = now + self.ad_context_window
         self._passive_started_at = 0.0
         self._skip_retries = 0
-        return super().decide(frame, foreground)
+        base_action = super().decide(frame, foreground)
+        # Auto-chain chỉ chạy khi base không có action ưu tiên (close/no-fill).
+        return base_action or self._auto_chain(frame, foreground, now)
 
 
 class GameStrategy(BaseStrategy):

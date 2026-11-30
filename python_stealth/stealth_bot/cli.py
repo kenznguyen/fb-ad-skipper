@@ -61,6 +61,18 @@ def build_parser() -> argparse.ArgumentParser:
         "--skip-after", type=float, default=None,
         help="StoryBlast: bấm skip góc trái sau N giây trong QC (mặc định: 75)",
     )
+    parser.add_argument(
+        "--no-auto-chain", action="store_true",
+        help="StoryBlast: tắt tự bấm Piggy Bank → Nhận thưởng trên tab Clip nhanh",
+    )
+    parser.add_argument(
+        "--chain-delay", type=float, default=3.0,
+        help="StoryBlast: delay giữa Piggy Bank và Nhận thưởng (giây, mặc định: 3)",
+    )
+    parser.add_argument(
+        "--chain-cooldown", type=float, default=90.0,
+        help="StoryBlast: nghỉ tối thiểu giữa 2 chu trình tự nhận (giây, mặc định: 90)",
+    )
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
     parser.add_argument("--dry-run", action="store_true", help="chỉ log, không bấm")
@@ -107,7 +119,13 @@ def main(argv=None) -> int:
     policy.screen = (client.width, client.height)
 
     reward_kwargs = {} if args.reward_wait is None else {"reward_wait": args.reward_wait}
-    story_kwargs = {} if args.skip_after is None else {"skip_after": args.skip_after}
+    story_kwargs = {
+        "auto_chain": not args.no_auto_chain,
+        "chain_delay": args.chain_delay,
+        "chain_cooldown": args.chain_cooldown,
+    }
+    if args.skip_after is not None:
+        story_kwargs["skip_after"] = args.skip_after
     if args.target == "flickjoy":
         strategy = FlickJoyStrategy(
             vision,

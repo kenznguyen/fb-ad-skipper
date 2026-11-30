@@ -60,6 +60,16 @@ Bot đọc ảnh trong `--templates`. Nếu không truyền, mặc định theo 
 
 Cắt vùng nút từ `frame.png` ở trên, lưu vào thư mục template tương ứng. Có thể có nhiều ảnh cho cùng một loại (`close_1.png`, `close_2.png`, `close_03.png` đều gom vào nhóm `close`). StoryBlast dùng chung nhịp `claim`/`close`/no-fill; nếu app có popup nhân đôi thì thêm `double*.png`/`less*.png` vào `templates/storyblast/` để bật rule tương tự FlickJoy. Ngoài template, bot còn có heuristic tìm nút X tròn ở góc màn hình và phát hiện banh vàng/xanh ngọc bằng HSV (cho module game).
 
+### StoryBlast: auto-chain trên tab Clip nhanh
+
+Mặc định `StoryBlastStrategy` chạy chuỗi sau khi package `com.story.blast.video.play` có focus (tức tab `Clip nhanh`):
+
+1. Bấm nút Piggy Bank — device `(970, 547)` trên 1080×2400.
+2. Đợi `--chain-delay` (mặc định 3s) để popup `Phần thưởng!` xuất hiện.
+3. Bấm `Nhận thưởng` — device `(583, 1503)`, rồi chờ QC như thường.
+
+Nếu có `piggy.png` / `claim.png` trong `templates/storyblast/` thì bot ưu tiên tọa độ từ template; không có thì dùng tọa độ cố định ở trên, scale theo frame scrcpy. Không dùng Accessibility Service. Tắt bằng `--no-auto-chain`; chỉnh nhịp bằng `--chain-delay` và `--chain-cooldown` (mặc định 90s giữa hai chu trình).
+
 ## Cơ chế Stealth (độc lập với nhận diện)
 
 - `stealth.py`: nhịp ngẫu nhiên theo từng loại hành động (`tap` 140–380ms, `claim` 1.8–4.5s, **`ad` tối thiểu 35s**), jitter toạ độ ±8px, đôi khi "do dự" 0.7–2.4s, nghỉ sau 120 hành động, backoff khi thất bại.

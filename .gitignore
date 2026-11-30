@@ -10,3 +10,4 @@ captures/
 *.keystore
 __pycache__/
 *.pyc
+python_stealth/debug_*.png

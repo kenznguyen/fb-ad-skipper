@@ -100,6 +100,9 @@ def check_cli_defaults() -> None:
     assert args.no_fill_long_backoff == 300.0, args.no_fill_long_backoff
     assert args.reward_wait is None, args.reward_wait
     assert args.skip_after is None, args.skip_after
+    assert args.no_auto_chain is False, args.no_auto_chain
+    assert args.chain_delay == 3.0, args.chain_delay
+    assert args.chain_cooldown == 90.0, args.chain_cooldown
     assert args.templates is None, args.templates
     assert PACKAGES["storyblast"] == "com.story.blast.video.play", PACKAGES
     assert TARGET_TEMPLATES["storyblast"] == "templates/storyblast", TARGET_TEMPLATES
@@ -116,7 +119,9 @@ def check_storyblast_gate() -> None:
         def detect_close_heuristic(self, frame):
             return []
 
-    story = StoryBlastStrategy(RewardVision(), claim_cooldown=0.0)  # type: ignore[arg-type]
+    story = StoryBlastStrategy(  # type: ignore[arg-type]
+        RewardVision(), claim_cooldown=0.0, auto_chain=False
+    )
     action = story.decide(None, "com.story.blast.video.play/com.story.blast.MainActivity")
     assert action is not None and action.reason == "claim", action
     assert story.decide(None, "ai.antigem/.MainActivity") is None
@@ -125,7 +130,9 @@ def check_storyblast_gate() -> None:
     assert flick.decide(None, "com.story.blast.video.play/...") is None
 
     # AppLovin playable tự đóng, không có nút close để detect trong 25s.
-    story = StoryBlastStrategy(RewardVision(), claim_cooldown=999.0)  # type: ignore[arg-type]
+    story = StoryBlastStrategy(  # type: ignore[arg-type]
+        RewardVision(), claim_cooldown=999.0, auto_chain=False
+    )
     assert story.reward_wait == 120.0, story.reward_wait
     assert "AppLovinFullscreenActivity" in story.passive_ad_activity_keys
     assert "MBRewardVideoActivity" in story.passive_ad_activity_keys
@@ -136,6 +143,45 @@ def check_storyblast_gate() -> None:
     assert story.decide(None, "com.story.blast.video.play/com.story.blast.video.play.MainActivity") is None
     assert story.pending_reward_at == 0.0, "QC đóng xong nhưng không reset pending"
     print("✓ StoryBlast chờ AppLovin tự đóng, không báo no-fill nhầm")
+
+
+def check_storyblast_auto_chain() -> None:
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    class TemplatedVision(EmptyVision):
+        def match(self, frame, kind):
+            if kind == "piggy":
+                return [Detection("piggy", 10, 20, 30, 30, 0.9)]
+            if kind == "claim":
+                return [Detection("claim", 30, 40, 40, 10, 0.9)]
+            return []
+
+    fg = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
+    story = StoryBlastStrategy(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=0.0, chain_cooldown=5.0
+    )
+    first = story.decide(None, fg)
+    assert first is not None and first.reason == "piggy", first
+    second = story.decide(None, fg)
+    assert second is not None and second.reason == "claim", second
+    # Không có template: tọa độ cố định theo frame 480x1066.
+    assert 250 < second.x < 270 and 650 < second.y < 680, second
+    assert story.decide(None, fg) is None, "chưa hết cooldown mà bấm lại"
+    assert story.decide(None, "ai.antigem/.MainActivity") is None
+
+    templated = StoryBlastStrategy(  # type: ignore[arg-type]
+        TemplatedVision(), chain_delay=0.0, chain_cooldown=5.0
+    )
+    piggy = templated.decide(None, fg)
+    claim = templated.decide(None, fg)
+    assert piggy is not None and (piggy.x, piggy.y) == (10, 20), piggy
+    assert claim is not None and (claim.x, claim.y) == (30, 40), claim
+    print("✓ StoryBlast auto-chain: Clip nhanh → Piggy Bank → Nhận thưởng")
 
 
 def check_storyblast_skip_flow() -> None:
@@ -230,6 +276,7 @@ def main() -> int:
     check_size_aware_jitter()
     check_cli_defaults()
     check_storyblast_gate()
+    check_storyblast_auto_chain()
     check_storyblast_skip_flow()
     check_no_fill_circuit_breaker()
     check_display_size_parse()
