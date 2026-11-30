@@ -375,7 +375,12 @@ class ScrcpyClient:
         return self._send(self._touch(ACTION_UP, int(x2), int(y2), buttons=0)) and ok
 
     def back(self) -> bool:
-        return self._send(bytes([TYPE_BACK_OR_SCREEN_ON, 0]))
+        # scrcpy v5 đọc 1 byte action rồi inject KeyEvent với chính action đó.
+        # Gửi mỗi ACTION_DOWN khiến phím BACK bị giữ (không có UP) → vô hiệu.
+        if not self._send(bytes([TYPE_BACK_OR_SCREEN_ON, ACTION_DOWN])):
+            return False
+        time.sleep(0.05)
+        return self._send(bytes([TYPE_BACK_OR_SCREEN_ON, ACTION_UP]))
 
     def close(self) -> None:
         self._stop.set()

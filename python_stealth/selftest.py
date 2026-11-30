@@ -15,7 +15,13 @@ from PIL import Image
 
 from stealth_bot.adb import Adb
 from stealth_bot.cli import PACKAGES, TARGET_TEMPLATES, build_parser, storyblast_ui_state
-from stealth_bot.scrcpy import _scaled_size
+from stealth_bot.scrcpy import (
+    ACTION_DOWN,
+    ACTION_UP,
+    TYPE_BACK_OR_SCREEN_ON,
+    ScrcpyClient,
+    _scaled_size,
+)
 from stealth_bot.stealth import StealthConfig, StealthPolicy
 from stealth_bot.strategies import FlickJoyStrategy, StoryBlastStrategy
 from stealth_bot.vision import Detection, Vision
@@ -507,6 +513,25 @@ def check_scaled_size() -> None:
     print("✓ scaled size chẵn, khớp ffmpeg rawvideo")
 
 
+def check_scrcpy_back_pair() -> None:
+    # Server scrcpy v5 inject KeyEvent theo action byte: phải gửi DOWN rồi UP,
+    # nếu không BACK bị giữ và không thoát CH Play được.
+    client = ScrcpyClient.__new__(ScrcpyClient)
+    sent: list[bytes] = []
+
+    def capture(payload: bytes) -> bool:
+        sent.append(payload)
+        return True
+
+    client._send = capture  # type: ignore[method-assign]
+    assert client.back() is True
+    assert sent == [
+        bytes([TYPE_BACK_OR_SCREEN_ON, ACTION_DOWN]),
+        bytes([TYPE_BACK_OR_SCREEN_ON, ACTION_UP]),
+    ], sent
+    print("✓ scrcpy back() gửi DOWN + UP")
+
+
 def main() -> int:
     check_template_groups()
     check_ncc()
@@ -526,6 +551,7 @@ def main() -> int:
     check_flow_stealth()
     check_display_size_parse()
     check_scaled_size()
+    check_scrcpy_back_pair()
     print("Tất cả self-test OK")
     return 0
 

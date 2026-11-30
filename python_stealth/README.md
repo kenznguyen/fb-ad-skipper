@@ -84,7 +84,7 @@ Lý do dùng UI dump: app hiện set `FLAG_SECURE` trên window nên scrcpy và 
 - `adb forward tcp:27183 localabstract:scrcpy` (server dùng `tunnel_forward=true`)
 - server chạy `com.genymobile.scrcpy.Server 5.0.1 ... send_frame_meta=false send_stream_meta=false send_dummy_byte=false`
 - video socket: 64 byte tên thiết bị + raw H264 Annex-B → ffmpeg decode → NumPy/Pillow nhận diện
-- control socket: `INJECT_TOUCH_EVENT` (32 byte) để tap/swipe
+- control socket: `INJECT_TOUCH_EVENT` (32 byte) để tap/swipe; `BACK_OR_SCREEN_ON` phải gửi **2 message** (1 byte action DOWN rồi UP) vì scrcpy v5 inject KeyEvent theo từng action — chỉ gửi DOWN làm phím BACK bị giữ, không thoát CH Play được.
 
 ## Giới hạn
 
