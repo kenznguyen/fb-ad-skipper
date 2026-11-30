@@ -380,7 +380,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 self._skip_retries += 1
                 h, w = frame.shape[:2] if frame is not None else (1066, 480)
                 x, y = int(w * self.skip_x_ratio), int(h * self.skip_y_ratio)
-                self._say(f"AppLovin 2/2 → skip góc trái ({x},{y})")
+                self._say(f"QC → skip góc trái ({x},{y})")
                 return Action(
                     "tap", x, y, "ad", "passive_skip", 40, 40
                 )
