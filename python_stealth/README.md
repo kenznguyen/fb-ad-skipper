@@ -36,7 +36,9 @@ python -m stealth_bot --target storyblast --serial localhost:39771 --duration 60
 
 StoryBlast mở AppLovin playable fullscreen. Khi playable sang trang `2/2` và hết countdown, nút skip ở góc trên bên trái đẩy sang CH Play; bấm `back()` để quay lại trang quảng cáo thì nút đóng mới hiện ra. Bot xử lý đúng chu trình đó: chờ đủ 75s (`--skip-after`), bấm skip góc trái, vào CH Play thì `back()`, rồi bấm nút đóng. Trong lúc ad chạy không báo no-fill (`--reward-wait` mặc định 120s cho target này).
 
-Khảo sát `resources.arsc` trong APK thấy các mốc skip **không thống nhất theo mạng**: Pangle có `Skip after 5S` / `Bỏ qua sau %1$s giây`, Mintegral có `integer/mbridge_reward_activity_stay = 4952`, còn AppLovin có chuỗi `Ad will auto-close in _SEC_ s`. Chuỗi này là countdown hiển thị của creative, **không có nghĩa playable tự đóng** — thực tế AppLovin cần bấm skip góc trái sau countdown rồi đi `CH Play → back → close`. Vì không có timeout toàn cục trong APK, bot giữ mốc 75s như giá trị quan sát được và cho override bằng `--skip-after`. Luồng skip → CH Play → back → close **chỉ bật cho AppLovin**: Mintegral playable dù có node `m-playable-close` ở góc phải trên nhưng `clickable=false` và tap thực tế không có tác dụng, nên bot chỉ chờ các mạng đó tự đóng.
+Khảo sát `resources.arsc` trong APK thấy các mốc skip **không thống nhất theo mạng**: Pangle có `Skip after 5S` / `Bỏ qua sau %1$s giây`, Mintegral có `integer/mbridge_reward_activity_stay = 4952`, còn AppLovin có chuỗi `Ad will auto-close in _SEC_ s`. Chuỗi này chỉ là countdown hiển thị của creative: **không có quảng cáo nào tự đóng**. Luồng `skip góc trái → CH Play → back → close` (trước khi hết countdown trang `2/2`) chỉ bật cho AppLovin, giữ mốc 75s và override bằng `--skip-after`.
+
+Sau khi QC báo `you have been rewarded`, bot **chủ động bấm nút skip/đóng** cho mọi mạng — UI dump là mắt vì frame scrcpy bị `FLAG_SECURE` chặn. Ví dụ thực tế trên Mintegral: nút có `content-desc="closeButton"`, bounds `[983,125][1052,194]` (clickable); webview playable chỉ có `resource-id="m-playable-skip"`, bounds `[954,112][1039,198]` (`clickable=false` nhưng tap qua scrcpy vẫn chạy). Bot ưu tiên nút clickable, latch cờ "đã thưởng" khi text biến mất ở dump sau, và giới hạn 3 lần bấm mỗi QC.
 
 Chạy từ thư mục `python_stealth/` (hoặc đặt `PYTHONPATH` tới thư mục này).
 
@@ -67,12 +69,13 @@ Mặc định `StoryBlastStrategy` **không bấm Piggy Bank**: nút đó mở p
 1. CLI đọc UI dump (`uiautomator dump`) mỗi giây để nhận diện popup `Phần thưởng!`. Khi popup mở, UI hierarchy ẩn tab bar nên không đọc được trạng thái `Clip nhanh`; gate dùng package focus + chính popup này thay vì tab bar. Popup `Thưởng Đặc Biệt` (có đồng hồ) bị loại hoàn toàn.
 2. Lấy bounds thật của nút `Nhận thưởng` (trên thiết bị quan sát được `[469,1479][697,1526]`, center `(583,1502)`), scale từ tọa độ device 1080×2400 sang tọa độ frame scrcpy, đợi `--chain-delay` (mặc định 3s) rồi bấm qua scrcpy control.
 3. Chờ QC như thường. Popup biến mất trước khi bấm thì reset; cooldown `--chain-cooldown` mặc định 90s giữa 2 lần nhận.
+4. QC hiện `you have been rewarded` thì bấm nút skip/đóng do UI dump báo (xem đoạn trên), rồi mới quay về feed. Không chờ tự đóng.
 
 Lý do dùng UI dump: app hiện set `FLAG_SECURE` trên window nên scrcpy và `screencap` chỉ trả frame đen — nhận diện bằng màu/template không còn hoạt động. Đây không phải Accessibility Service; bot vẫn bấm qua control socket scrcpy. Tắt bằng `--no-auto-chain`; chỉnh `--chain-delay`, `--chain-cooldown`, `--chain-stage-timeout` (mặc định 60s — UI dump có thể mất 20–40s trên MIUI, bot bỏ qua dump cũ hơn ngưỡng này).
 
 ## Cơ chế Stealth (độc lập với nhận diện)
 
-- `stealth.py`: nhịp ngẫu nhiên theo từng loại hành động (`tap` 140–380ms, `claim` 1.8–4.5s, **`ad` tối thiểu 35s** cho lần đóng QC thưởng, `flow` 300–800ms cho skip → CH Play → back), jitter toạ độ ±8px, đôi khi "do dự" 0.7–2.4s, nghỉ sau 120 hành động, backoff khi thất bại. Không dùng `ad` cho skip/back nếu không chuỗi bị kéo thêm ~70–110s.
+- `stealth.py`: nhịp ngẫu nhiên theo từng loại hành động (`tap` 140–380ms, `claim` 1.8–4.5s, **`ad` tối thiểu 35s** cho lần đóng QC thưởng, `flow` 300–800ms cho skip → CH Play → back và skip sau khi có thưởng), jitter toạ độ ±8px, đôi khi "do dự" 0.7–2.4s, nghỉ sau 120 hành động, backoff khi thất bại. Không dùng `ad` cho skip/back nếu không chuỗi bị kéo thêm ~70–110s.
 - Chiến lược FlickJoy/StoryBlast áp chung rule no-fill: 3 lần QC không tải liên tiếp thì nghỉ 300s. FlickJoy áp thêm `NHÂN ĐÔI` tối đa **3 lần cho mỗi task**, rồi `Nhận ít hơn` và reset bộ đếm; StoryBlast chỉ áp rule đó khi có template `double`/`less`.
 - Không có resource-id, không biết package đích trong policy — policy chỉ nhận "chuẩn bị bấm loại gì".
 

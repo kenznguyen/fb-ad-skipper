@@ -343,7 +343,84 @@ def check_storyblast_ui_parser() -> None:
 
     empty = storyblast_ui_state("<hierarchy />")
     assert empty["gift_claim"] is None and not empty["clip_tab_ok"], empty
-    print("✓ UI parser: tách popup Hộp quà khỏi popup đồng hồ, lấy đúng bounds nút nhận")
+
+    countdown = storyblast_ui_state(
+        '<hierarchy><node text="13s left to be rewarded" bounds="[28,125][361,194]" />'
+        '<node content-desc="closeButton" clickable="true"'
+        ' bounds="[983,125][1052,194]" /></hierarchy>'
+    )
+    assert countdown["ad_rewarded"] is False, countdown
+    assert countdown["ad_skip"] == (1017, 159, 69, 69), countdown
+
+    rewarded = storyblast_ui_state(
+        '<hierarchy><node text="you have been rewarded" bounds="[28,125][379,194]" />'
+        '<node content-desc="closeButton" clickable="true"'
+        ' bounds="[983,125][1052,194]" /></hierarchy>'
+    )
+    assert rewarded["ad_rewarded"] is True, rewarded
+    assert rewarded["ad_skip"] == (1017, 159, 69, 69), rewarded
+
+    playable = storyblast_ui_state(
+        '<hierarchy>'
+        '<node content-desc="coppa私隐条例" clickable="true" bounds="[38,112][96,170]" />'
+        '<node resource-id="m-playable-skip" clickable="false"'
+        ' bounds="[954,112][1039,198]" /></hierarchy>'
+    )
+    assert playable["ad_skip"] == (996, 155, 85, 86), playable
+    print("✓ UI parser: tách popup Hộp quà, countdown/thưởng và nút skip QC")
+
+
+def check_reward_skip() -> None:
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    class NoGap(StoryBlastStrategy):
+        def _ready(self, kind, gap):
+            return True
+
+    fg = ("com.story.blast.video.play/"
+          "com.mbridge.msdk.reward.player.MBRewardVideoActivity")
+    skip = (1017, 159, 69, 69)
+    frame = np.zeros((960, 432, 3), dtype=np.uint8)
+    story = NoGap(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=0.0, max_skip_retries=3
+    )
+
+    # Countdown: closeButton đã hiện nhưng chưa được thưởng → không bấm.
+    story.ui_state = {"ad_rewarded": False, "ad_skip": skip,
+                      "at": time.monotonic()}
+    assert story.decide(frame, fg) is None
+
+    # Có thưởng → bấm skip, bounds device được scale sang frame scrcpy.
+    story.ui_state["ad_rewarded"] = True
+    story.ui_state["at"] = time.monotonic()
+    action = story.decide(frame, fg)
+    assert action is not None and action.reason == "skip_after_reward", action
+    assert (action.x, action.y, action.w, action.h) == (406, 63, 27, 27), action
+
+    # Text thưởng biến mất ở dump sau vẫn bấm (latch), nhưng tối đa 3 lần.
+    story.ui_state["ad_rewarded"] = False
+    story.ui_state["at"] = time.monotonic()
+    assert story.decide(frame, fg) is not None
+    assert story.decide(frame, fg) is not None
+    assert story.decide(frame, fg) is None
+    story.note_result(action, False)  # tap hỏng → trả lại 1 lần thử
+    story.ui_state["at"] = time.monotonic()
+    assert story.decide(frame, fg) is not None
+
+    # Dump quá cũ thì không bấm vào nút đã biến mất.
+    stale = NoGap(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=0.0, max_skip_retries=3
+    )
+    stale._reward_seen_at = time.monotonic()
+    stale.ui_state = {"ad_rewarded": False, "ad_skip": skip,
+                      "at": time.monotonic() - 120}
+    assert stale.decide(frame, fg) is None
+    print("✓ QC sau thưởng: tự bấm skip/đóng (scale frame), latch, cap 3 lần")
 
 
 def check_store_back_limit() -> None:
@@ -441,6 +518,7 @@ def main() -> int:
     check_storyblast_chain_tab_gate()
     check_storyblast_ui_parser()
     check_storyblast_skip_flow()
+    check_reward_skip()
     check_store_back_limit()
     check_no_fill_circuit_breaker()
     check_no_fill_no_restart()

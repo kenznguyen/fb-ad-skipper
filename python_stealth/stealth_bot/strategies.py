@@ -56,6 +56,8 @@ class BaseStrategy:
             # Tap hỏng không được tính vào quota NHÂN ĐÔI của task.
             if isinstance(self, FlickJoyStrategy) and action.reason.startswith("double("):
                 self.double_count = max(0, self.double_count - 1)
+            if isinstance(self, StoryBlastStrategy) and action.reason == "skip_after_reward":
+                self._reward_skip_retries = max(0, self._reward_skip_retries - 1)
             self._say(f"thất bại: {action.reason}")
 
 
@@ -312,16 +314,16 @@ class StoryBlastStrategy(FlickJoyStrategy):
         "sg.bigo.ads.controller.form.AdFormActivity",
     )
     # Ngưỡng no-fill: bấm claim mà không thấy activity QC trong 120s. Đây KHÔNG
-    # phải timeout playable — AppLovin không tự đóng và cần skip thủ công.
+    # phải timeout playable — QC không tự đóng, cần bấm skip sau khi có thưởng.
     REWARD_WAIT = 120.0
     STORE_ACTIVITIES = ("com.android.vending", "com.google.android.finsky")
     # Skip hiện ở góc trái trên khi playable sang trang 2/2 và hết countdown.
     # Tỷ lệ tính theo frame scrcpy (480x1066), tương đương ~(81,180)/1080x2400.
     SKIP_X_RATIO = 0.075
     SKIP_Y_RATIO = 0.075
-    # Chỉ AppLovin có luồng skip → CH Play → back → close đã validate được.
-    # Mintegral playable có m-playable-close nhưng clickable=false và tap
-    # không có tác dụng, nên các mạng khác chỉ chờ QC tự đóng.
+    # AppLovin có thêm luồng skip góc trái ở trang 2/2 → CH Play → back → close.
+    # Các mạng khác không có luồng đó, nhưng SAU thưởng đều phải bấm nút
+    # skip/đóng do UI dump báo (closeButton / m-playable-skip) — QC không tự đóng.
     APPLOVIN_SKIP_KEYS = (
         "AppLovinFullscreenActivity",
         "AppLovinFullscreenImmersiveActivity",
@@ -367,6 +369,10 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._store_seen = False
         self._store_at = 0.0
         self._store_back_retries = 0
+        # QC không tự đóng: sau 'you have been rewarded' phải bấm skip/đóng.
+        # Lưu cờ "đã thấy thưởng" vì text đó có thể biến mất trước lần dump sau.
+        self._reward_seen_at = 0.0
+        self._reward_skip_retries = 0
         self._chain_stage = 0          # 0 = chờ popup Hộp quà, 1 = chờ bấm Nhận thưởng
         self._chain_at = 0.0
         self._chain_until = 0.0
@@ -431,6 +437,8 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self.pending_reward_at = now
         self.ad_started_at = now
         self._chain_until = now + self.chain_cooldown
+        self._reward_seen_at = 0.0
+        self._reward_skip_retries = 0
         self._say("Hộp quà → Nhận thưởng (auto)")
         return Action("tap", x, y, "claim", "gift_claim", bw, bh)
 
@@ -491,9 +499,37 @@ class StoryBlastStrategy(FlickJoyStrategy):
                     )
                 return None
 
+            # QC không tự đóng: sau 'you have been rewarded' bấm nút skip/đóng
+            # do CLI đọc từ UI dump. Text thưởng có thể biến mất ở dump sau,
+            # nên latch lại cho tới khi QC thực sự rời đi.
+            state = self.ui_state or {}
+            if state.get("ad_rewarded"):
+                self._reward_seen_at = now
+                self._say_once("reward_seen", "QC báo đã thưởng → tìm nút skip")
+            if (
+                self._reward_seen_at
+                and state.get("ad_skip")
+                and self._reward_skip_retries < self.max_skip_retries
+                and now - float(state.get("at", now)) <= self.chain_stage_timeout
+                and self._ready("flow", 3.0)
+            ):
+                self._mark("flow")
+                self._reward_skip_retries += 1
+                h, w = frame.shape[:2] if frame is not None else (1066, 480)
+                dx, dy, dw, dh = state["ad_skip"]
+                # bounds UI là tọa độ device; scrcpy.tap nhận tọa độ frame.
+                x = int(w * dx / self.UI_W)
+                y = int(h * dy / self.UI_H)
+                bw = max(6, int(w * dw / self.UI_W))
+                bh = max(6, int(h * dh / self.UI_H))
+                self._say(f"QC đã thưởng → bấm skip/đóng ({x},{y})")
+                return Action("tap", x, y, "flow", "skip_after_reward", bw, bh)
+
             if not self._passive_started_at:
                 self._passive_started_at = now
                 self._skip_retries = 0
+                self._reward_seen_at = 0.0
+                self._reward_skip_retries = 0
 
             is_applovin = any(key in foreground for key in self.APPLOVIN_SKIP_KEYS)
             if (
@@ -520,6 +556,8 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self.ad_context_until = 0.0
         self._passive_started_at = 0.0
         self._skip_retries = 0
+        self._reward_seen_at = 0.0
+        self._reward_skip_retries = 0
         base_action = super().decide(frame, foreground)
         # Base có thể vừa mở ad_context khi thấy close; trên feed StoryBlast đó
         # là nhận nhầm. Đóng lại dù base có action hay không (auto-chain không

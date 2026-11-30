@@ -28,14 +28,46 @@ TARGET_TEMPLATES = {
 }
 
 
+_BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+# QC (Mintegral, AppLovin, ...) không tự đóng sau khi cộng thưởng. Nút skip
+# có thể là content-desc="closeButton" (clickable) hoặc, trong webview playable,
+# chỉ có resource-id="m-playable-skip" (clickable=false nhưng tap vẫn chạy).
+SKIP_LABEL_KEYS = (
+    "closebutton", "close_button", "playable-skip", "playable_close",
+    "skip", "đóng", "bỏ qua",
+)
+REWARD_TEXT_KEYS = (
+    "you have been rewarded", "you are rewarded",
+    "nhận thưởng thành công", "đã nhận thưởng",
+)
+
+
+def _bounds_box(value: str) -> tuple[int, int, int, int] | None:
+    """Center + kích thước trên device, hoặc None nếu bounds rỗng/hỏng."""
+    match = _BOUNDS_RE.match(value)
+    if not match:
+        return None
+    left, top, right, bottom = (int(part) for part in match.groups())
+    if right <= left or bottom <= top:
+        return None
+    return ((left + right) // 2, (top + bottom) // 2, right - left, bottom - top)
+
+
 def storyblast_ui_state(xml: str) -> dict:
-    """Đọc UI dump để nhận popup Hộp quà (scrcpy bị FLAG_SECURE chặn frame).
+    """Đọc UI dump để nhận popup Hộp quà và trạng thái QC (FLAG_SECURE).
 
     Không phải Accessibility Service: chỉ parse kết quả của lệnh shell
-    `uiautomator dump`. Trả về tab đang chọn, popup đồng hồ cần bỏ qua, và
-    bounds nút 'Nhận thưởng' dạng (x, y, w, h) trên device.
+    `uiautomator dump`. Trả về tab đang chọn, popup đồng hồ cần bỏ qua, bounds
+    nút 'Nhận thưởng', cờ QC đã cộng thưởng và bounds nút skip/đóng — tất cả
+    dạng (x, y, w, h) trên device.
     """
-    state: dict = {"clip_tab_ok": False, "timer_popup": False, "gift_claim": None}
+    state: dict = {
+        "clip_tab_ok": False,
+        "timer_popup": False,
+        "gift_claim": None,
+        "ad_rewarded": False,
+        "ad_skip": None,
+    }
     if not xml:
         return state
     try:
@@ -45,9 +77,12 @@ def storyblast_ui_state(xml: str) -> dict:
 
     gift = False
     claim_node = None
+    skip_candidates: list[tuple[int, tuple[int, int, int, int]]] = []
     for node in root.iter("node"):
         text = node.get("text", "")
         desc = node.get("content-desc", "")
+        rid = node.get("resource-id", "")
+        label = f"{desc} {text} {rid}".lower()
         if desc == "Clip nhanh" and node.get("selected") == "true":
             state["clip_tab_ok"] = True
         if "Thưởng Đặc Biệt" in text:
@@ -56,20 +91,21 @@ def storyblast_ui_state(xml: str) -> dict:
             gift = True
         if text.strip() == "Nhận thưởng":
             claim_node = node
+        # '13s left to be rewarded' là countdown, KHÔNG phải đã thưởng.
+        if any(key in label for key in REWARD_TEXT_KEYS):
+            state["ad_rewarded"] = True
+        if any(key in label for key in SKIP_LABEL_KEYS):
+            box = _bounds_box(node.get("bounds", ""))
+            if box:
+                priority = 0 if node.get("clickable") == "true" else 1
+                skip_candidates.append((priority, box))
 
     if gift and claim_node is not None:
-        match = re.match(
-            r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", claim_node.get("bounds", "")
-        )
-        if match:
-            left, top, right, bottom = (int(part) for part in match.groups())
-            if right > left and bottom > top:
-                state["gift_claim"] = (
-                    (left + right) // 2,
-                    (top + bottom) // 2,
-                    right - left,
-                    bottom - top,
-                )
+        state["gift_claim"] = _bounds_box(claim_node.get("bounds", ""))
+    if skip_candidates:
+        # Nút clickable (closeButton) được ưu tiên hơnTextView trong webview.
+        skip_candidates.sort(key=lambda item: item[0])
+        state["ad_skip"] = skip_candidates[0][1]
     return state
 
 
