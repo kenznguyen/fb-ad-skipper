@@ -188,6 +188,9 @@ class FlickJoyStrategy(BaseStrategy):
             "com.google.android.gms.ads.AdActivity",
         ),
         passive_ad_activity_keys: tuple[str, ...] = PASSIVE_AD_ACTIVITIES,
+        store_activity_keys: tuple[str, ...] = (
+            "com.xiaomi.market", "com.android.vending", "com.google.android.finsky",
+        ),
     ):
         super().__init__(vision, debug)
         # Một task = một popup; đếm chung cho mọi biến thể template của nút
@@ -217,6 +220,8 @@ class FlickJoyStrategy(BaseStrategy):
         # coi việc quay lại màn hình app là QC đã kết thúc.
         self.passive_ad_activity_keys = passive_ad_activity_keys
         self._in_passive_ad = False
+        self.store_activity_keys = store_activity_keys
+        self._in_store = False
         # StoryBlast bật auto-chain thì tự bấm claim theo state machine; không
         # để base strategy bấm lại lần nữa dù có template claim trong thư mục.
         self.claim_enabled = True
@@ -259,6 +264,9 @@ class FlickJoyStrategy(BaseStrategy):
         in_passive_ad = bool(fg) and any(
             key.lower() in fg for key in self.passive_ad_activity_keys
         )
+        in_store = bool(fg) and any(
+            key.lower() in fg for key in self.store_activity_keys
+        )
         if in_passive_ad and not self._in_passive_ad:
             self._say("quảng cáo fullscreen → chờ QC kết thúc")
         if not in_passive_ad and self._in_passive_ad:
@@ -270,14 +278,30 @@ class FlickJoyStrategy(BaseStrategy):
             self.ad_started_at = 0.0
         self._in_passive_ad = in_passive_ad
 
+        if in_store and not self._in_store:
+            self._say("CH Play/store mở → back()")
+        if not in_store and self._in_store:
+            self.pending_reward_at = 0.0
+            self.no_fill_until = 0.0
+            self.ad_context_until = 0.0
+            self.ad_started_at = 0.0
+        self._in_store = in_store
+
         # Bấm nhận thưởng mà QC không hiện trong reward_wait → SDK đang no-fill.
         # Không áp dụng khi QC đang chạy (không có nút close để detect).
         if (
             self.pending_reward_at
             and not in_passive_ad
+            and not in_store
             and now - self.pending_reward_at >= self.reward_wait
         ):
             self._note_no_fill(now)
+
+        if in_store:
+            if self._ready("flow", 3.0):
+                self._mark("flow")
+                return Action("back", reason="store_back", stealth_kind="flow")
+            return None
 
         # Chỉ tác động khi FlickJoy (hoặc web ad của nó) đang có focus. Không
         # bao giờ bấm vào màn hình ai.antigem dù vision có nhận nhầm template.
