@@ -103,6 +103,7 @@ def check_cli_defaults() -> None:
     assert args.no_auto_chain is False, args.no_auto_chain
     assert args.chain_delay == 3.0, args.chain_delay
     assert args.chain_cooldown == 90.0, args.chain_cooldown
+    assert args.chain_stage_timeout == 15.0, args.chain_stage_timeout
     assert args.templates is None, args.templates
     assert PACKAGES["storyblast"] == "com.story.blast.video.play", PACKAGES
     assert TARGET_TEMPLATES["storyblast"] == "templates/storyblast", TARGET_TEMPLATES
@@ -154,14 +155,6 @@ def check_storyblast_auto_chain() -> None:
         def detect_close_heuristic(self, frame):
             return []
 
-    class TemplatedVision(EmptyVision):
-        def match(self, frame, kind):
-            if kind == "piggy":
-                return [Detection("piggy", 10, 20, 30, 30, 0.9)]
-            if kind == "claim":
-                return [Detection("claim", 30, 40, 40, 10, 0.9)]
-            return []
-
     fg = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
     story = StoryBlastStrategy(  # type: ignore[arg-type]
         EmptyVision(), chain_delay=0.0, chain_cooldown=5.0
@@ -170,19 +163,60 @@ def check_storyblast_auto_chain() -> None:
     assert first is not None and first.reason == "piggy", first
     second = story.decide(None, fg)
     assert second is not None and second.reason == "claim", second
-    # Không có template: tọa độ cố định theo frame 480x1066.
+    # Tọa độ cố định theo frame 480x1066.
     assert 250 < second.x < 270 and 650 < second.y < 680, second
     assert story.decide(None, fg) is None, "chưa hết cooldown mà bấm lại"
     assert story.decide(None, "ai.antigem/.MainActivity") is None
-
-    templated = StoryBlastStrategy(  # type: ignore[arg-type]
-        TemplatedVision(), chain_delay=0.0, chain_cooldown=5.0
-    )
-    piggy = templated.decide(None, fg)
-    claim = templated.decide(None, fg)
-    assert piggy is not None and (piggy.x, piggy.y) == (10, 20), piggy
-    assert claim is not None and (claim.x, claim.y) == (30, 40), claim
     print("✓ StoryBlast auto-chain: Clip nhanh → Piggy Bank → Nhận thưởng")
+
+
+def check_storyblast_chain_tab_gate() -> None:
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    fg = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
+
+    def frame_with(color, cx, cy):
+        out = np.zeros((1066, 480, 3), dtype=np.uint8)
+        out[max(0, cy - 8):cy + 8, max(0, cx - 12):cx + 12] = color
+        return out
+
+    px = int(480 * StoryBlastStrategy.PIGGY_X_RATIO)
+    py = int(1066 * StoryBlastStrategy.PIGGY_Y_RATIO)
+    gold = StoryBlastStrategy.PIGGY_ANCHOR_BGR
+
+    assert StoryBlastStrategy(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=0.0
+    ).decide(np.zeros((1066, 480, 3), np.uint8), fg) is None
+
+    story = StoryBlastStrategy(EmptyVision(), chain_delay=0.0)  # type: ignore[arg-type]
+    piggy = story.decide(frame_with(gold, px, py), fg)
+    assert piggy is not None and piggy.reason == "piggy", piggy
+
+    # Cùng màu nhưng ở vị trí Piggy Bank của tab Khám phá (~y+40 ở frame) → từ chối.
+    story_other_tab = StoryBlastStrategy(EmptyVision(), chain_delay=0.0)  # type: ignore[arg-type]
+    assert story_other_tab.decide(frame_with(gold, px, py + 40), fg) is None
+
+    # Popup sai màu → không bấm tiếp 'Nhận thưởng'.
+    story_wait = StoryBlastStrategy(EmptyVision(), chain_delay=0.0)  # type: ignore[arg-type]
+    story_wait.decide(frame_with(gold, px, py), fg)
+    blank = np.zeros((1066, 480, 3), dtype=np.uint8)
+    assert story_wait.decide(blank, fg) is None
+    assert story_wait._chain_stage == 1
+
+    # Popup đúng màu → bấm claim, và mọi thứ lại về stage 0.
+    cx = int(480 * StoryBlastStrategy.CLAIM_X_RATIO)
+    cy = int(1066 * StoryBlastStrategy.CLAIM_Y_RATIO)
+    claim = story_wait.decide(
+        frame_with(StoryBlastStrategy.CLAIM_ANCHOR_BGR, cx, cy), fg
+    )
+    assert claim is not None and claim.reason == "claim", claim
+    assert story_wait._chain_stage == 0
+    print("✓ StoryBlast gate: chỉ auto-chain khi đúng tab/màu Piggy Bank")
 
 
 def check_storyblast_skip_flow() -> None:
@@ -255,6 +289,35 @@ def check_no_fill_circuit_breaker() -> None:
     print("✓ 3 lần QC no-fill liên tiếp → nghỉ dài 300s")
 
 
+def check_no_fill_no_restart() -> None:
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    story = StoryBlastStrategy(  # type: ignore[arg-type]
+        EmptyVision(), reward_wait=0.1, claim_cooldown=999.0, auto_chain=False
+    )
+    fg = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
+    story.pending_reward_at = time.monotonic() - 1.0
+    story.ad_started_at = time.monotonic() - 1.0
+    assert story.decide(None, fg) is None, "no-fill xong không được restart app"
+    assert story.ad_started_at == 0.0, story.ad_started_at
+    assert story.decide(None, fg) is None
+    print("✓ no-fill reset ad_started_at, không restart ngay sau khi hết reward_wait")
+
+
+def check_flow_stealth() -> None:
+    policy = StealthPolicy(StealthConfig())
+    low, high = policy._range_for("flow")
+    assert low <= 1_000 and high <= 1_000, (low, high)
+    ad_low, ad_high = policy._range_for("ad")
+    assert ad_low >= 35_000 and ad_high >= ad_low, (ad_low, ad_high)
+    print("✓ stealth: skip/back dùng nhịp flow, chỉ close thưởng dùng nhịp ad 35s")
+
+
 def check_display_size_parse() -> None:
     assert Adb.parse_display_size("Physical size: 1080x2400") == (1080, 2400)
     assert Adb.parse_display_size(
@@ -278,8 +341,11 @@ def main() -> int:
     check_cli_defaults()
     check_storyblast_gate()
     check_storyblast_auto_chain()
+    check_storyblast_chain_tab_gate()
     check_storyblast_skip_flow()
     check_no_fill_circuit_breaker()
+    check_no_fill_no_restart()
+    check_flow_stealth()
     check_display_size_parse()
     check_scaled_size()
     print("Tất cả self-test OK")

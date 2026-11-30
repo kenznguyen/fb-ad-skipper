@@ -21,6 +21,10 @@ class StealthConfig:
     # QC thưởng: tối thiểu 35s như bản game (tránh vòng lặp nhận thưởng).
     ad_wait_min_ms: int = 35_000
     ad_wait_max_ms: int = 55_000
+    # Điều hướng trong QC (skip → store → back → close): không áp nhịp 35s,
+    # nếu không chuỗi bị kéo thêm ~70–110s và lỡ cửa sổ nút đóng.
+    flow_min_ms: int = 300
+    flow_max_ms: int = 800
     jitter_px: int = 8
     idle_probability: float = 0.06
     idle_min_ms: int = 700
@@ -57,6 +61,8 @@ class StealthPolicy:
     def _range_for(self, kind: str) -> tuple[int, int]:
         if kind == "ad":
             return self.config.ad_wait_min_ms, self.config.ad_wait_max_ms
+        if kind == "flow":
+            return self.config.flow_min_ms, self.config.flow_max_ms
         if kind == "claim":
             return self.config.claim_min_ms, self.config.claim_max_ms
         return self.config.tap_min_ms, self.config.tap_max_ms

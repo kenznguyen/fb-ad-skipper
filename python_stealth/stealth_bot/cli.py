@@ -73,6 +73,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--chain-cooldown", type=float, default=90.0,
         help="StoryBlast: nghỉ tối thiểu giữa 2 chu trình tự nhận (giây, mặc định: 90)",
     )
+    parser.add_argument(
+        "--chain-stage-timeout", type=float, default=15.0,
+        help="StoryBlast: bỏ qua stage nếu popup không xuất hiện sau N giây",
+    )
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
     parser.add_argument("--dry-run", action="store_true", help="chỉ log, không bấm")
@@ -123,6 +127,7 @@ def main(argv=None) -> int:
         "auto_chain": not args.no_auto_chain,
         "chain_delay": args.chain_delay,
         "chain_cooldown": args.chain_cooldown,
+        "chain_stage_timeout": args.chain_stage_timeout,
     }
     if args.skip_after is not None:
         story_kwargs["skip_after"] = args.skip_after

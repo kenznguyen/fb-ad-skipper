@@ -62,17 +62,17 @@ Cắt vùng nút từ `frame.png` ở trên, lưu vào thư mục template tươ
 
 ### StoryBlast: auto-chain trên tab Clip nhanh
 
-Mặc định `StoryBlastStrategy` chạy chuỗi sau khi package `com.story.blast.video.play` có focus (tức tab `Clip nhanh`):
+Mặc định `StoryBlastStrategy` chạy chuỗi khi package `com.story.blast.video.play` có focus **và** màu tại điểm neo đúng như tab `Clip nhanh`:
 
-1. Bấm nút Piggy Bank — device `(970, 547)` trên 1080×2400.
-2. Đợi `--chain-delay` (mặc định 3s) để popup `Phần thưởng!` xuất hiện.
-3. Bấm `Nhận thưởng` — device `(583, 1503)`, rồi chờ QC như thường.
+1. Kiểm tra màu tại device `(970, 547)` — icon Piggy Bank. Ở tab `Khám phá` icon này nằm thấp hơn ~84px nên màu tại điểm neo không khớp → bot không bấm. Đây là gate tab, không cần template hay Accessibility Service.
+2. Bấm Piggy Bank, đợi `--chain-delay` (mặc định 3s) rồi kiểm tra màu nút tại `(583, 1503)`.
+3. Bấm `Nhận thưởng` rồi chờ QC như thường. Popup không đúng màu/vị trí thì bỏ qua; sau 15s chưa thấy popup thì reset về bước 1.
 
-Nếu có `piggy.png` / `claim.png` trong `templates/storyblast/` thì bot ưu tiên tọa độ từ template; không có thì dùng tọa độ cố định ở trên, scale theo frame scrcpy. Không dùng Accessibility Service. Tắt bằng `--no-auto-chain`; chỉnh nhịp bằng `--chain-delay` và `--chain-cooldown` (mặc định 90s giữa hai chu trình).
+Không dùng Accessibility Service. Tắt bằng `--no-auto-chain`; chỉnh nhịp bằng `--chain-delay`, `--chain-cooldown` (mặc định 90s) và `--chain-stage-timeout` nếu cần (mặc định 15s).
 
 ## Cơ chế Stealth (độc lập với nhận diện)
 
-- `stealth.py`: nhịp ngẫu nhiên theo từng loại hành động (`tap` 140–380ms, `claim` 1.8–4.5s, **`ad` tối thiểu 35s**), jitter toạ độ ±8px, đôi khi "do dự" 0.7–2.4s, nghỉ sau 120 hành động, backoff khi thất bại.
+- `stealth.py`: nhịp ngẫu nhiên theo từng loại hành động (`tap` 140–380ms, `claim` 1.8–4.5s, **`ad` tối thiểu 35s** cho lần đóng QC thưởng, `flow` 300–800ms cho skip → CH Play → back), jitter toạ độ ±8px, đôi khi "do dự" 0.7–2.4s, nghỉ sau 120 hành động, backoff khi thất bại. Không dùng `ad` cho skip/back nếu không chuỗi bị kéo thêm ~70–110s.
 - Chiến lược FlickJoy/StoryBlast áp chung rule no-fill: 3 lần QC không tải liên tiếp thì nghỉ 300s. FlickJoy áp thêm `NHÂN ĐÔI` tối đa **3 lần cho mỗi task**, rồi `Nhận ít hơn` và reset bộ đếm; StoryBlast chỉ áp rule đó khi có template `double`/`less`.
 - Không có resource-id, không biết package đích trong policy — policy chỉ nhận "chuẩn bị bấm loại gì".
 
