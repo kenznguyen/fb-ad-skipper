@@ -62,13 +62,13 @@ Cắt vùng nút từ `frame.png` ở trên, lưu vào thư mục template tươ
 
 ### StoryBlast: auto-chain trên tab Clip nhanh
 
-Mặc định `StoryBlastStrategy` chạy chuỗi khi package `com.story.blast.video.play` có focus **và** màu tại điểm neo đúng như tab `Clip nhanh`:
+Mặc định `StoryBlastStrategy` **không bấm Piggy Bank**: nút đó mở popup `Thưởng Đặc Biệt` có đồng hồ ~14 giờ, không phải popup thưởng. Bot chỉ bấm khi popup **Hộp quà `Phần thưởng!`** xuất hiện:
 
-1. Kiểm tra màu tại device `(970, 547)` — icon Piggy Bank. Ở tab `Khám phá` icon này nằm thấp hơn ~84px nên màu tại điểm neo không khớp → bot không bấm. Đây là gate tab, không cần template hay Accessibility Service.
-2. Bấm Piggy Bank, đợi `--chain-delay` (mặc định 3s) rồi kiểm tra màu nút tại `(583, 1503)`.
-3. Bấm `Nhận thưởng` rồi chờ QC như thường. Popup không đúng màu/vị trí thì bỏ qua; sau 15s chưa thấy popup thì reset về bước 1.
+1. CLI đọc UI dump (`uiautomator dump`) mỗi giây để xác nhận đang ở tab `Clip nhanh` và popup `Phần thưởng!` đang hiện. Popup `Thưởng Đặc Biệt` (có đồng hồ) bị loại hoàn toàn.
+2. Lấy bounds thật của nút `Nhận thưởng` (trên thiết bị quan sát được `[469,1479][697,1526]`, center `(583,1502)`), đợi `--chain-delay` (mặc định 3s) rồi bấm qua scrcpy control.
+3. Chờ QC như thường. Popup biến mất trước khi bấm thì reset; cooldown `--chain-cooldown` mặc định 90s giữa 2 lần nhận.
 
-Không dùng Accessibility Service. Tắt bằng `--no-auto-chain`; chỉnh nhịp bằng `--chain-delay`, `--chain-cooldown` (mặc định 90s) và `--chain-stage-timeout` nếu cần (mặc định 15s).
+Lý do dùng UI dump: app hiện set `FLAG_SECURE` trên window nên scrcpy và `screencap` chỉ trả frame đen — nhận diện bằng màu/template không còn hoạt động. Đây không phải Accessibility Service; bot vẫn bấm qua control socket scrcpy. Tắt bằng `--no-auto-chain`; chỉnh `--chain-delay`, `--chain-cooldown`, `--chain-stage-timeout` (mặc định 15s).
 
 ## Cơ chế Stealth (độc lập với nhận diện)
 

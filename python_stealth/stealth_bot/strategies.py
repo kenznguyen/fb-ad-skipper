@@ -7,8 +7,6 @@ import time
 from dataclasses import dataclass
 from typing import Optional
 
-import numpy as np
-
 from .vision import Detection, Vision
 
 
@@ -285,9 +283,9 @@ class FlickJoyStrategy(BaseStrategy):
 class StoryBlastStrategy(FlickJoyStrategy):
     """StoryBlast (`com.story.blast.video.play`): dùng chung nhịp QC/no-fill.
 
-    Khác FlickJoy: không ép activity popup cụ thể. Auto-chain bấm Piggy Bank →
-    Nhận thưởng bằng màu tại tọa độ neo; base strategy vẫn xử lý template
-    `double`/`less`/`close` nếu có trong templates/storyblast/.
+    Khác FlickJoy: không ép activity popup cụ thể. Auto-chain chỉ bấm nút
+    'Nhận thưởng' của popup Hộp quà 'Phần thưởng!' (do CLI báo qua UI dump);
+    base strategy vẫn xử lý template `double`/`less`/`close` nếu có.
     """
 
     PACKAGE = "com.story.blast.video.play"
@@ -330,22 +328,12 @@ class StoryBlastStrategy(FlickJoyStrategy):
     )
     SKIP_AFTER = 75.0  # thời điểm dự kiến hết countdown trang 2/2
 
-    # Auto-chain trên tab Clip nhanh: tọa độ device 1080x2400 đã validate.
-    # Dùng tỷ lệ cố định này + màu tại điểm neo (không dùng template NCC vì
-    # vùng crop là màu phẳng, NCC cho confidence 1.0 ở cả vùng đen).
-    PIGGY_X_RATIO = 970 / 1080
-    PIGGY_Y_RATIO = 547 / 2400
+    # Popup Hộp quà 'Phần thưởng!' (đã quan sát trên thiết bị 1080x2400):
+    # nút 'Nhận thưởng' có bounds ~[468,1479][698,1526], center (583,1502).
+    # KHÔNG bấm Piggy Bank: nó mở popup 'Thưởng Đặc Biệt' có đồng hồ ~14h,
+    # không phải popup thưởng cần lấy.
     CLAIM_X_RATIO = 583 / 1080
-    CLAIM_Y_RATIO = 1503 / 2400
-    # Màu BGR tại 2 điểm neo, lấy từ frame scrcpy đã validate.
-    # Icon Piggy Bank ở tab Khám phá nằm thấp hơn ~84px device, nên màu tại
-    # (970,547) không khớp → chặn auto-chain khi đang ở tab khác.
-    PIGGY_ANCHOR_BGR = (58, 141, 193)    # RGB(193,141,58)
-    CLAIM_ANCHOR_BGR = (188, 165, 140)   # RGB(140,165,188)
-    ANCHOR_TOL = 40
-    ANCHOR_COVERAGE = 0.30
-    ANCHOR_W_RATIO = 0.02
-    ANCHOR_H_RATIO = 0.012
+    CLAIM_Y_RATIO = 1502 / 2400
     CHAIN_STAGE_TIMEOUT = 15.0
 
     def __init__(self, vision: Vision, debug: bool = False, **kwargs):
@@ -375,39 +363,19 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._skip_retries = 0
         self._store_seen = False
         self._store_at = 0.0
-        self._chain_stage = 0          # 0 = chờ Piggy Bank, 1 = chờ Nhận thưởng
+        self._chain_stage = 0          # 0 = chờ popup Hộp quà, 1 = chờ bấm Nhận thưởng
         self._chain_at = 0.0
         self._chain_until = 0.0
-
-    def _anchor_ok(
-        self, frame, color: tuple[int, int, int], x_ratio: float, y_ratio: float
-    ) -> bool:
-        """Kiểm tra màu tại điểm neo; không cần template hay Accessibility.
-
-        frame=None (self-test) thì coi như hợp lệ. Ảnh scrcpy là BGR.
-        """
-        if frame is None:
-            return True
-        h, w = frame.shape[:2]
-        cx, cy = int(w * x_ratio), int(h * y_ratio)
-        rw = max(6, int(w * self.ANCHOR_W_RATIO))
-        rh = max(6, int(h * self.ANCHOR_H_RATIO))
-        region = frame[
-            max(0, cy - rh):min(h, cy + rh),
-            max(0, cx - rw):min(w, cx + rw),
-        ].astype(np.int16)
-        if region.size == 0:
-            return False
-        diff = np.abs(region - np.asarray(color, dtype=np.int16)).max(axis=2)
-        hits = float(np.count_nonzero(diff <= self.ANCHOR_TOL))
-        return hits / diff.size >= self.ANCHOR_COVERAGE
+        # Do app set FLAG_SECURE (scrcpy trả frame đen), CLI cấp trạng thái UI
+        # qua uiautomator dump. Strategy chỉ đọc, không tự gọi Accessibility.
+        self.ui_state: dict = {}
 
     def _auto_chain(self, frame, foreground: str, now: float) -> Optional[Action]:
-        """Tab Clip nhanh → Piggy Bank → popup 'Phần thưởng!' → Nhận thưởng.
+        """Popup Hộp quà 'Phần thưởng!' → bấm 'Nhận thưởng'.
 
-        Chỉ chạm Screen khi package StoryBlast có focus VÀ màu tại điểm neo
-        khớp. Tọa độ device 1080x2400 được scale sang frame scrcpy. Không dùng
-        Accessibility Service.
+        Không bấm Piggy Bank (popup đó là 'Thưởng Đặc Biệt' có đồng hồ ~14h).
+        Chỉ bấm khi CLI xác nhận đang ở tab Clip nhanh và thấy nút Nhận thưởng
+        trong popup Hộp quà. Không dùng Accessibility Service.
         """
         if not self.auto_chain:
             return None
@@ -419,48 +387,37 @@ class StoryBlastStrategy(FlickJoyStrategy):
         if now < self.no_fill_until or now < self._chain_until:
             return None
 
-        h, w = frame.shape[:2] if frame is not None else (1066, 480)
+        state = self.ui_state or {}
+        if state.get("timer_popup"):
+            self._say_once(
+                "timer_popup", "bỏ qua 'Thưởng Đặc Biệt' (đồng hồ), chỉ lấy Hộp quà"
+            )
+            return None
+        if not state.get("clip_tab_ok"):
+            return None
+        claim = state.get("gift_claim")
+        if not claim:
+            return None
 
         if self._chain_stage == 1:
             if now - self._chain_at > self.chain_stage_timeout:
-                # Popup không xuất hiện: về stage 0, không bấm claim bừa.
                 self._chain_stage = 0
+            elif now - self._chain_at < self.chain_delay:
+                return None
             else:
-                if now - self._chain_at < self.chain_delay:
-                    return None
-                if not self._anchor_ok(
-                    frame, self.CLAIM_ANCHOR_BGR,
-                    self.CLAIM_X_RATIO, self.CLAIM_Y_RATIO,
-                ):
-                    self._say_once(
-                        "claim_wrong_anchor",
-                        "bỏ qua claim auto: popup 'Phần thưởng!' sai vị trí",
-                    )
-                    return None
-                x, y = int(w * self.CLAIM_X_RATIO), int(h * self.CLAIM_Y_RATIO)
+                x, y, bw, bh = claim
                 self._chain_stage = 0
                 self._mark("claim")
                 self.pending_reward_at = now
-                # QC StoryBlast là fullscreen passive: không có nút close trên feed.
-                # Không mở ad_context_until ở đây, nếu không heuristic X sẽ bắn nhầm.
                 self.ad_started_at = now
                 self._chain_until = now + self.chain_cooldown
-                self._say("Clip nhanh → Nhận thưởng (auto)")
-                return Action("tap", x, y, "claim", "claim", 200, 50)
+                self._say("Hộp quà → Nhận thưởng (auto)")
+                return Action("tap", x, y, "claim", "gift_claim", bw, bh)
 
-        if not self._anchor_ok(
-            frame, self.PIGGY_ANCHOR_BGR, self.PIGGY_X_RATIO, self.PIGGY_Y_RATIO
-        ):
-            self._say_once(
-                "piggy_wrong_anchor",
-                "bỏ qua auto-chain: Piggy Bank sai vị trí (không phải tab Clip nhanh)",
-            )
-            return None
-        x, y = int(w * self.PIGGY_X_RATIO), int(h * self.PIGGY_Y_RATIO)
+        # Lần đầu thấy popup: chỉ ghi nhận, chờ chain_delay cho nhịp người.
         self._chain_stage = 1
         self._chain_at = now
-        self._say("Clip nhanh → Piggy Bank (auto)")
-        return Action("tap", x, y, "claim", "piggy", 100, 100)
+        return None
 
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
         now = time.monotonic()

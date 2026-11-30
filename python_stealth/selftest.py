@@ -14,7 +14,7 @@ import numpy as np
 from PIL import Image
 
 from stealth_bot.adb import Adb
-from stealth_bot.cli import PACKAGES, TARGET_TEMPLATES, build_parser
+from stealth_bot.cli import PACKAGES, TARGET_TEMPLATES, build_parser, storyblast_ui_state
 from stealth_bot.scrcpy import _scaled_size
 from stealth_bot.stealth import StealthConfig, StealthPolicy
 from stealth_bot.strategies import FlickJoyStrategy, StoryBlastStrategy
@@ -159,15 +159,17 @@ def check_storyblast_auto_chain() -> None:
     story = StoryBlastStrategy(  # type: ignore[arg-type]
         EmptyVision(), chain_delay=0.0, chain_cooldown=5.0
     )
-    first = story.decide(None, fg)
-    assert first is not None and first.reason == "piggy", first
-    second = story.decide(None, fg)
-    assert second is not None and second.reason == "claim", second
-    # Tọa độ cố định theo frame 480x1066.
-    assert 250 < second.x < 270 and 650 < second.y < 680, second
+    story.ui_state = {
+        "clip_tab_ok": True, "timer_popup": False,
+        "gift_claim": (583, 1502, 230, 47),
+    }
+    assert story.decide(None, fg) is None, "lần đầu thấy popup chỉ ghi nhận"
+    claim = story.decide(None, fg)
+    assert claim is not None and claim.reason == "gift_claim", claim
+    assert (claim.x, claim.y, claim.w, claim.h) == (583, 1502, 230, 47), claim
     assert story.decide(None, fg) is None, "chưa hết cooldown mà bấm lại"
     assert story.decide(None, "ai.antigem/.MainActivity") is None
-    print("✓ StoryBlast auto-chain: Clip nhanh → Piggy Bank → Nhận thưởng")
+    print("✓ StoryBlast auto-chain: popup Hộp quà → Nhận thưởng (không bấm Piggy Bank)")
 
 
 def check_storyblast_chain_tab_gate() -> None:
@@ -179,44 +181,22 @@ def check_storyblast_chain_tab_gate() -> None:
             return []
 
     fg = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
+    claim = (583, 1502, 230, 47)
 
-    def frame_with(color, cx, cy):
-        out = np.zeros((1066, 480, 3), dtype=np.uint8)
-        out[max(0, cy - 8):cy + 8, max(0, cx - 12):cx + 12] = color
-        return out
+    def make(**state) -> StoryBlastStrategy:
+        story = StoryBlastStrategy(  # type: ignore[arg-type]
+            EmptyVision(), chain_delay=0.0
+        )
+        story.ui_state = {"clip_tab_ok": True, "timer_popup": False,
+                          "gift_claim": claim}
+        story.ui_state.update(state)
+        return story
 
-    px = int(480 * StoryBlastStrategy.PIGGY_X_RATIO)
-    py = int(1066 * StoryBlastStrategy.PIGGY_Y_RATIO)
-    gold = StoryBlastStrategy.PIGGY_ANCHOR_BGR
-
-    assert StoryBlastStrategy(  # type: ignore[arg-type]
-        EmptyVision(), chain_delay=0.0
-    ).decide(np.zeros((1066, 480, 3), np.uint8), fg) is None
-
-    story = StoryBlastStrategy(EmptyVision(), chain_delay=0.0)  # type: ignore[arg-type]
-    piggy = story.decide(frame_with(gold, px, py), fg)
-    assert piggy is not None and piggy.reason == "piggy", piggy
-
-    # Cùng màu nhưng ở vị trí Piggy Bank của tab Khám phá (~y+40 ở frame) → từ chối.
-    story_other_tab = StoryBlastStrategy(EmptyVision(), chain_delay=0.0)  # type: ignore[arg-type]
-    assert story_other_tab.decide(frame_with(gold, px, py + 40), fg) is None
-
-    # Popup sai màu → không bấm tiếp 'Nhận thưởng'.
-    story_wait = StoryBlastStrategy(EmptyVision(), chain_delay=0.0)  # type: ignore[arg-type]
-    story_wait.decide(frame_with(gold, px, py), fg)
-    blank = np.zeros((1066, 480, 3), dtype=np.uint8)
-    assert story_wait.decide(blank, fg) is None
-    assert story_wait._chain_stage == 1
-
-    # Popup đúng màu → bấm claim, và mọi thứ lại về stage 0.
-    cx = int(480 * StoryBlastStrategy.CLAIM_X_RATIO)
-    cy = int(1066 * StoryBlastStrategy.CLAIM_Y_RATIO)
-    claim = story_wait.decide(
-        frame_with(StoryBlastStrategy.CLAIM_ANCHOR_BGR, cx, cy), fg
-    )
-    assert claim is not None and claim.reason == "claim", claim
-    assert story_wait._chain_stage == 0
-    print("✓ StoryBlast gate: chỉ auto-chain khi đúng tab/màu Piggy Bank")
+    assert make(gift_claim=None).decide(None, fg) is None
+    assert make(clip_tab_ok=False).decide(None, fg) is None
+    # Popup đồng hồ 'Thưởng Đặc Biệt' phải bị loại dù có nút nhận cùng màn hình.
+    assert make(timer_popup=True).decide(None, fg) is None
+    print("✓ StoryBlast gate: chỉ nhận khi đúng tab Clip nhanh + popup Hộp quà")
 
 
 def check_storyblast_skip_flow() -> None:
@@ -325,6 +305,23 @@ def check_no_fill_no_restart() -> None:
     print("✓ no-fill reset ad_started_at, không restart ngay sau khi hết reward_wait")
 
 
+def check_storyblast_ui_parser() -> None:
+    xml = """<hierarchy><node content-desc="Clip nhanh" selected="true"
+        bounds="[360,2188][720,2272]" />
+        <node text="Thưởng Đặc Biệt" bounds="[359,771][722,829]" />
+        <node text="Phần thưởng!" bounds="[394,776][686,834]" />
+        <node text="Nhận thưởng" bounds="[469,1479][697,1526]" />
+        <node text="Không, cảm ơn" bounds="[422,1574][659,1706]" /></hierarchy>"""
+    state = storyblast_ui_state(xml)
+    assert state["clip_tab_ok"] is True, state
+    assert state["timer_popup"] is True, state
+    assert state["gift_claim"] == (583, 1502, 228, 47), state
+
+    empty = storyblast_ui_state("<hierarchy />")
+    assert empty["gift_claim"] is None and not empty["clip_tab_ok"], empty
+    print("✓ UI parser: tách popup Hộp quà khỏi popup đồng hồ, lấy đúng bounds nút nhận")
+
+
 def check_ad_heuristic_scope() -> None:
     class HeuristicVision:
         def match(self, frame, kind):
@@ -396,6 +393,7 @@ def main() -> int:
     check_storyblast_gate()
     check_storyblast_auto_chain()
     check_storyblast_chain_tab_gate()
+    check_storyblast_ui_parser()
     check_storyblast_skip_flow()
     check_no_fill_circuit_breaker()
     check_no_fill_no_restart()

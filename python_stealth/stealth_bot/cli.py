@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import time
+import xml.etree.ElementTree as ET
 
 from .adb import Adb
 from .scrcpy import ScrcpyClient
@@ -24,6 +26,51 @@ TARGET_TEMPLATES = {
     "game": "templates",
     "storyblast": "templates/storyblast",
 }
+
+
+def storyblast_ui_state(xml: str) -> dict:
+    """Đọc UI dump để nhận popup Hộp quà (scrcpy bị FLAG_SECURE chặn frame).
+
+    Không phải Accessibility Service: chỉ parse kết quả của lệnh shell
+    `uiautomator dump`. Trả về tab đang chọn, popup đồng hồ cần bỏ qua, và
+    bounds nút 'Nhận thưởng' dạng (x, y, w, h) trên device.
+    """
+    state: dict = {"clip_tab_ok": False, "timer_popup": False, "gift_claim": None}
+    if not xml:
+        return state
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return state
+
+    gift = False
+    claim_node = None
+    for node in root.iter("node"):
+        text = node.get("text", "")
+        desc = node.get("content-desc", "")
+        if desc == "Clip nhanh" and node.get("selected") == "true":
+            state["clip_tab_ok"] = True
+        if "Thưởng Đặc Biệt" in text:
+            state["timer_popup"] = True
+        if "Phần thưởng" in text:
+            gift = True
+        if text.strip() == "Nhận thưởng":
+            claim_node = node
+
+    if gift and claim_node is not None:
+        match = re.match(
+            r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", claim_node.get("bounds", "")
+        )
+        if match:
+            left, top, right, bottom = (int(part) for part in match.groups())
+            if right > left and bottom > top:
+                state["gift_claim"] = (
+                    (left + right) // 2,
+                    (top + bottom) // 2,
+                    right - left,
+                    bottom - top,
+                )
+    return state
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -63,7 +110,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--no-auto-chain", action="store_true",
-        help="StoryBlast: tắt tự bấm Piggy Bank → Nhận thưởng trên tab Clip nhanh",
+        help="StoryBlast: tắt tự bấm Nhận thưởng khi popup Hộp quà xuất hiện",
     )
     parser.add_argument(
         "--chain-delay", type=float, default=3.0,
@@ -188,6 +235,16 @@ def main(argv=None) -> int:
                             foreground += "\n" + visible
                 except Exception:
                     foreground = ""
+                if args.target == "storyblast":
+                    try:
+                        xml = adb.shell(
+                            "uiautomator dump /sdcard/stealth_sb_ui.xml "
+                            ">/dev/null 2>&1; cat /sdcard/stealth_sb_ui.xml",
+                            timeout=20,
+                        )
+                        strategy.ui_state = storyblast_ui_state(xml)
+                    except Exception:
+                        strategy.ui_state = {}
                 next_fg_check = time.monotonic() + 1.0
 
             action = strategy.decide(frame, foreground)
