@@ -193,6 +193,12 @@ def check_flickjoy_passive_ad() -> None:
         None,
         "com.popreels.dramas/com.bytedance.sdk.openadsdk.activity.TTRewardVideoActivity",
     ) is None
+    # InMobi fullscreen ad → back().
+    flick.last_action_at.clear()
+    inmobi = flick.decide(
+        None, "com.popreels.dramas/com.inmobi.ads.rendering.InMobiAdActivity"
+    )
+    assert inmobi is not None and inmobi.kind == "back", inmobi
 
     # Không có activity QC (no-fill thật) vẫn phải báo sau reward_wait.
     fresh = FlickJoyStrategy(  # type: ignore[arg-type]

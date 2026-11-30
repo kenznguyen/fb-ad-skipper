@@ -183,6 +183,7 @@ class FlickJoyStrategy(BaseStrategy):
             "TTFullWebActivity", "TTLandingPageActivity",
             "TTPlayableLandingPageActivity", "TTWebsiteActivity",
             "TTAppOpenAdActivity", "OceanEngine",
+            "InMobiAdActivity",
         ),
         passive_ad_activity_keys: tuple[str, ...] = PASSIVE_AD_ACTIVITIES,
     ):
