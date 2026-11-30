@@ -393,6 +393,13 @@ def check_storyblast_ui_parser() -> None:
         ' bounds="[954,112][1039,198]" /></hierarchy>'
     )
     assert playable["ad_skip"] == (996, 155, 85, 86), playable
+
+    foreign = storyblast_ui_state(
+        '<hierarchy><node text="you have been rewarded" clickable="true"'
+        ' bounds="[985,125][1053,193]" package="ai.antigem" /></hierarchy>',
+        PACKAGES["storyblast"],
+    )
+    assert foreign["ad_rewarded"] is False and foreign["ad_skip"] is None, foreign
     print("✓ UI parser: tách popup Hộp quà, countdown/thưởng và nút skip QC")
 
 

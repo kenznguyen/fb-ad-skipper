@@ -64,7 +64,7 @@ def _bounds_box(value: str) -> tuple[int, int, int, int] | None:
     return ((left + right) // 2, (top + bottom) // 2, right - left, bottom - top)
 
 
-def storyblast_ui_state(xml: str) -> dict:
+def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
     """Đọc UI dump để nhận popup Hộp quà và trạng thái QC (FLAG_SECURE).
 
     Không phải Accessibility Service: chỉ parse kết quả của lệnh shell
@@ -79,7 +79,9 @@ def storyblast_ui_state(xml: str) -> dict:
         "ad_rewarded": False,
         "ad_skip": None,
     }
-    if not xml:
+    # Dump có thể là của app host nếu nó giành focus lúc uiautomator chạy.
+    # Không đọc text/bounds của màn hình khác (dễ tạo tap nhầm trong QC).
+    if not xml or (expected_package and expected_package not in xml):
         return state
     try:
         root = ET.fromstring(xml)
@@ -300,7 +302,9 @@ def main(argv=None) -> int:
                 if args.target == "storyblast":
                     try:
                         xml = adb.shell(UI_DUMP_COMMAND, timeout=30)
-                        strategy.ui_state = storyblast_ui_state(xml)
+                        strategy.ui_state = storyblast_ui_state(
+                            xml, PACKAGES["storyblast"]
+                        )
                         strategy.ui_state["at"] = time.monotonic()
                     except Exception:
                         strategy.ui_state = {}
