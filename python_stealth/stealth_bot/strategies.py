@@ -95,8 +95,9 @@ class FlickJoyStrategy(BaseStrategy):
         self.package = package
         self.reward_activity_keys = reward_activity_keys
         self.ad_web_keys = ad_web_keys
-        # QC không có nút close (AppLovin playable tự đóng): không tính no-fill
-        # trong lúc ad đang chạy, và coi việc ad đóng là reward thành công.
+        # QC fullscreen không có nút close ngay lúc vào (AppLovin chỉ hiện close
+        # sau skip → CH Play → back). Không tính no-fill trong lúc ad chạy, và
+        # coi việc quay lại màn hình app là QC đã kết thúc.
         self.passive_ad_activity_keys = passive_ad_activity_keys
         self._in_passive_ad = False
         # StoryBlast bật auto-chain thì tự bấm claim theo tọa độ/state machine;
@@ -138,10 +139,10 @@ class FlickJoyStrategy(BaseStrategy):
             key in foreground for key in self.passive_ad_activity_keys
         )
         if in_passive_ad and not self._in_passive_ad:
-            self._say("quảng cáo fullscreen → chờ tự đóng")
+            self._say("quảng cáo fullscreen → chờ QC kết thúc")
         if not in_passive_ad and self._in_passive_ad:
-            # AppLovin playable tự đóng sau ~95s và không có nút close; coi
-            # việc quay lại màn hình app là reward thành công, không no-fill.
+            # AppLovin cần skip → CH Play → back → close; không có nút close
+            # ngay lúc vào. Coi việc quay lại app là QC kết thúc, không no-fill.
             self.pending_reward_at = 0.0
             self.no_fill_until = 0.0
             self.ad_context_until = 0.0
@@ -297,7 +298,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
         "AppLovinWebViewActivity",
         "sg.bigo.ads.controller.form.AdFormActivity",
     )
-    REWARD_WAIT = 120.0  # playable chạy ~95s rồi tự đóng
+    # Ngưỡng no-fill: bấm claim mà không thấy activity QC trong 120s. Đây KHÔNG
+    # phải timeout playable — AppLovin không tự đóng và cần skip thủ công.
+    REWARD_WAIT = 120.0
     STORE_ACTIVITIES = ("com.android.vending", "com.google.android.finsky")
     # Skip hiện ở góc trái trên khi playable sang trang 2/2 và hết countdown.
     # Tỷ lệ tính theo frame scrcpy (480x1066), tương đương ~(81,180)/1080x2400.

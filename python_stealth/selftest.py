@@ -129,7 +129,8 @@ def check_storyblast_gate() -> None:
     flick = FlickJoyStrategy(RewardVision(), claim_cooldown=0.0)  # type: ignore[arg-type]
     assert flick.decide(None, "com.story.blast.video.play/...") is None
 
-    # AppLovin playable tự đóng, không có nút close để detect trong 25s.
+    # QC fullscreen không có nút close ngay lúc vào; AppLovin cần skip →
+    # CH Play → back → close, không tự đóng.
     story = StoryBlastStrategy(  # type: ignore[arg-type]
         RewardVision(), claim_cooldown=999.0, auto_chain=False
     )
@@ -142,7 +143,7 @@ def check_storyblast_gate() -> None:
     assert story.pending_reward_at != 0.0, "đang chạy QC nhưng bị tính no-fill"
     assert story.decide(None, "com.story.blast.video.play/com.story.blast.video.play.MainActivity") is None
     assert story.pending_reward_at == 0.0, "QC đóng xong nhưng không reset pending"
-    print("✓ StoryBlast chờ AppLovin tự đóng, không báo no-fill nhầm")
+    print("✓ StoryBlast chờ QC fullscreen, không báo no-fill nhầm")
 
 
 def check_storyblast_auto_chain() -> None:
