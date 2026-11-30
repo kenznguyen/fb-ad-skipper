@@ -374,6 +374,18 @@ def check_storyblast_ui_parser() -> None:
     assert rewarded["ad_rewarded"] is True, rewarded
     assert rewarded["ad_skip"] == (1017, 159, 69, 69), rewarded
 
+    unlabeled = storyblast_ui_state(
+        '<hierarchy><node text="you have been rewarded" bounds="[28,125][379,194]" />'
+        '<node class="android.widget.ImageView" clickable="true"'
+        ' bounds="[985,125][1053,193]" /></hierarchy>'
+    )
+    assert unlabeled["ad_skip"] == (1019, 159, 68, 68), unlabeled
+    no_reward = storyblast_ui_state(
+        '<hierarchy><node class="android.widget.ImageView" clickable="true"'
+        ' bounds="[985,125][1053,193]" /></hierarchy>'
+    )
+    assert no_reward["ad_skip"] is None, no_reward
+
     playable = storyblast_ui_state(
         '<hierarchy>'
         '<node content-desc="coppa私隐条例" clickable="true" bounds="[38,112][96,170]" />'

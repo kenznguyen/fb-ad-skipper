@@ -44,6 +44,9 @@ SKIP_LABEL_KEYS = (
     "closebutton", "close_button", "playable-skip", "playable_close",
     "skip", "đóng", "bỏ qua",
 )
+# Nút đóng không nhãn của QC: góc phải trên (device 1080x2400).
+CLOSE_CORNER_MIN_X = 900
+CLOSE_CORNER_MAX_Y = 260
 REWARD_TEXT_KEYS = (
     "you have been rewarded", "you are rewarded",
     "nhận thưởng thành công", "đã nhận thưởng",
@@ -86,6 +89,7 @@ def storyblast_ui_state(xml: str) -> dict:
     gift = False
     claim_node = None
     skip_candidates: list[tuple[int, tuple[int, int, int, int]]] = []
+    corner_candidates: list[tuple[int, int, int, int]] = []
     for node in root.iter("node"):
         text = node.get("text", "")
         desc = node.get("content-desc", "")
@@ -102,11 +106,22 @@ def storyblast_ui_state(xml: str) -> dict:
         # '13s left to be rewarded' là countdown, KHÔNG phải đã thưởng.
         if any(key in label for key in REWARD_TEXT_KEYS):
             state["ad_rewarded"] = True
-        if any(key in label for key in SKIP_LABEL_KEYS):
-            box = _bounds_box(node.get("bounds", ""))
-            if box:
-                priority = 0 if node.get("clickable") == "true" else 1
-                skip_candidates.append((priority, box))
+        box = _bounds_box(node.get("bounds", ""))
+        if any(key in label for key in SKIP_LABEL_KEYS) and box:
+            priority = 0 if node.get("clickable") == "true" else 1
+            skip_candidates.append((priority, box))
+        # Một số creative Mintegral dùng ImageView clickable, không text/desc/id.
+        # Chỉ xét khi đã thưởng để không nhầm icon góc phải trên feed.
+        if (
+            not skip_candidates
+            and node.get("clickable") == "true"
+            and box
+            and box[0] >= CLOSE_CORNER_MIN_X
+            and box[1] <= CLOSE_CORNER_MAX_Y
+            and box[2] >= 20
+            and box[3] >= 20
+        ):
+            corner_candidates.append(box)
 
     if gift and claim_node is not None:
         state["gift_claim"] = _bounds_box(claim_node.get("bounds", ""))
@@ -114,6 +129,9 @@ def storyblast_ui_state(xml: str) -> dict:
         # Nút clickable (closeButton) được ưu tiên hơnTextView trong webview.
         skip_candidates.sort(key=lambda item: item[0])
         state["ad_skip"] = skip_candidates[0][1]
+    elif state["ad_rewarded"] and corner_candidates:
+        corner_candidates.sort(key=lambda box: (-box[0], box[1]))
+        state["ad_skip"] = corner_candidates[0]
     return state
 
 
