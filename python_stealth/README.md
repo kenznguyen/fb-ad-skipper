@@ -34,7 +34,7 @@ python -m stealth_bot --target storyblast --serial localhost:39771 --dry-run --d
 python -m stealth_bot --target storyblast --serial localhost:39771 --duration 600
 ```
 
-StoryBlast mở AppLovin playable fullscreen. Khi playable sang trang `2/2` và hết countdown, nút skip ở góc trên bên trái đẩy sang CH Play; bấm `back()` để quay lại trang quảng cáo thì nút đóng mới hiện ra. Bot xử lý đúng chu trình đó: chờ đủ 75s (`--skip-after`), bấm skip góc trái, vào CH Play thì `back()`, rồi bấm nút đóng. Trong lúc ad chạy không báo no-fill (`--reward-wait` mặc định 120s cho target này).
+StoryBlast mở AppLovin playable fullscreen. Khi playable sang trang `2/2` và hết countdown, nút skip ở góc trên bên trái đẩy sang CH Play; bấm `back()` để quay lại trang quảng cáo thì nút đóng mới hiện ra. Bot xử lý đúng chu trình đó: chờ đủ 75s (`--skip-after`), bấm skip góc trái, vào CH Play thì `back()`, rồi bấm nút đóng (cũng lấy bounds từ UI dump vì frame scrcpy đen). Trong lúc ad chạy không báo no-fill (`--reward-wait` mặc định 120s cho target này).
 
 Khảo sát `resources.arsc` trong APK thấy các mốc skip **không thống nhất theo mạng**: Pangle có `Skip after 5S` / `Bỏ qua sau %1$s giây`, Mintegral có `integer/mbridge_reward_activity_stay = 4952`, còn AppLovin có chuỗi `Ad will auto-close in _SEC_ s`. Chuỗi này chỉ là countdown hiển thị của creative: **không có quảng cáo nào tự đóng**. Luồng `skip góc trái → CH Play → back → close` (trước khi hết countdown trang `2/2`) chỉ bật cho AppLovin, giữ mốc 75s và override bằng `--skip-after`.
 

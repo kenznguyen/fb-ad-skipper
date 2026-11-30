@@ -29,6 +29,14 @@ TARGET_TEMPLATES = {
 
 
 _BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+# Xóa file cũ trước khi dump và chỉ đọc khi dump vừa thành công: nếu dùng ';'
+# thì lỗi "could not get idle state" vẫn để lại XML của màn hình trước đó,
+# bot sẽ tưởng popup Hộp quà còn mở / QC chưa thưởng.
+UI_DUMP_COMMAND = (
+    "rm -f /sdcard/stealth_sb_ui.xml; "
+    "uiautomator dump /sdcard/stealth_sb_ui.xml >/dev/null 2>&1 "
+    "&& cat /sdcard/stealth_sb_ui.xml"
+)
 # QC (Mintegral, AppLovin, ...) không tự đóng sau khi cộng thưởng. Nút skip
 # có thể là content-desc="closeButton" (clickable) hoặc, trong webview playable,
 # chỉ có resource-id="m-playable-skip" (clickable=false nhưng tap vẫn chạy).
@@ -273,11 +281,7 @@ def main(argv=None) -> int:
                     foreground = ""
                 if args.target == "storyblast":
                     try:
-                        xml = adb.shell(
-                            "uiautomator dump /sdcard/stealth_sb_ui.xml "
-                            ">/dev/null 2>&1; cat /sdcard/stealth_sb_ui.xml",
-                            timeout=20,
-                        )
+                        xml = adb.shell(UI_DUMP_COMMAND, timeout=30)
                         strategy.ui_state = storyblast_ui_state(xml)
                         strategy.ui_state["at"] = time.monotonic()
                     except Exception:

@@ -14,7 +14,13 @@ import numpy as np
 from PIL import Image
 
 from stealth_bot.adb import Adb
-from stealth_bot.cli import PACKAGES, TARGET_TEMPLATES, build_parser, storyblast_ui_state
+from stealth_bot.cli import (
+    PACKAGES,
+    TARGET_TEMPLATES,
+    UI_DUMP_COMMAND,
+    build_parser,
+    storyblast_ui_state,
+)
 from stealth_bot.scrcpy import (
     ACTION_DOWN,
     ACTION_UP,
@@ -113,6 +119,8 @@ def check_cli_defaults() -> None:
     assert args.templates is None, args.templates
     assert PACKAGES["storyblast"] == "com.story.blast.video.play", PACKAGES
     assert TARGET_TEMPLATES["storyblast"] == "templates/storyblast", TARGET_TEMPLATES
+    # Không được cat XML cũ khi uiautomator dump lỗi (idle state).
+    assert "rm -f" in UI_DUMP_COMMAND and "&& cat" in UI_DUMP_COMMAND
     print("✓ CLI mặc định: cooldown 90s, no-fill 3 lần, nghỉ dài 300s")
 
 
