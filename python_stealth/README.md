@@ -73,6 +73,20 @@ Mặc định `StoryBlastStrategy` **không bấm Piggy Bank** và **không bấ
 
 Lý do dùng UI dump: app hiện set `FLAG_SECURE` trên window nên scrcpy và `screencap` chỉ trả frame đen — nhận diện bằng màu/template không còn hoạt động. Đây không phải Accessibility Service; bot vẫn bấm qua control socket scrcpy. Tắt bằng `--no-auto-chain`; chỉnh `--chain-delay`, `--chain-cooldown`, `--chain-stage-timeout` (mặc định 60s — UI dump có thể mất 20–40s trên MIUI, bot bỏ qua dump cũ hơn ngưỡng này).
 
+## Phân loại quảng cáo theo nhà cung cấp
+
+`classify_ad_network(foreground)` map activity runtime → `AdNetworkProfile`. **Không phải stealth policy**: stealth không biết provider/package; chỉ `StoryBlastStrategy` dùng profile để chọn cơ chế.
+
+| Profile | Nhận diện | Chính sách |
+|---|---|---|
+| AppLovin | `AppLovinFullscreenActivity`, `AppLovinFullscreenImmersiveActivity` | Luồng trước thưởng `1/2 → 2/2 → skip góc trái → CH Play → back → close`; heuristic X chỉ bật provider này; `pre_reward_store_flow=true` |
+| Mintegral | `MBRewardVideoActivity`, `mbridge`, `Mintegral` | Không dùng heuristic chung; countdown không bấm; sau `you have been rewarded` close góc phải; close lần 1 → CTA giữa playable `Install` sang CH Play → `back()` → close lần 2; latch bounds; CTA tối đa 2 |
+| Pangle | `TTFullWebActivity`, `TTReward`, `bytedance`, `OceanEngine`, `Pangle` | Không luồng pre-reward AppLovin; sau thưởng bấm nút dump/fallback góc phải |
+| Bigo | `sg.bigo.ads`, `Bigo` | Không luồng pre-reward AppLovin; sau thưởng bấm nút dump/fallback góc phải |
+| unknown | khác | Mặc định an toàn: chỉ bấm nút rõ ràng sau thưởng, không heuristic/CTA đặc thù |
+
+Nút close `>`/X không nhãn ở góc phải được fallback sau `you have been rewarded`, nhưng countdown `...s left to be rewarded` vẫn không kích hoạt.
+
 ## Cơ chế Stealth (độc lập với nhận diện)
 
 - `stealth.py`: nhịp ngẫu nhiên theo từng loại hành động (`tap` 140–380ms, `claim` 1.8–4.5s, **`ad` tối thiểu 35s** cho các lần mở QC/no-fill, `flow` 300–800ms cho skip → CH Play → back, skip/đóng sau thưởng và đóng sau CH Play), jitter toạ độ ±8px, đôi khi "do dự" 0.7–2.4s, nghỉ sau 120 hành động, backoff khi thất bại. Khoảng chờ giả người đã dời sang popup Hộp quà (`--chain-delay`), nên sau thưởng đóng ngay bằng nhịp `flow`, không dùng `ad` 35s trong video.

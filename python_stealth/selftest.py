@@ -29,7 +29,7 @@ from stealth_bot.scrcpy import (
     _scaled_size,
 )
 from stealth_bot.stealth import StealthConfig, StealthPolicy
-from stealth_bot.strategies import FlickJoyStrategy, StoryBlastStrategy
+from stealth_bot.strategies import FlickJoyStrategy, StoryBlastStrategy, classify_ad_network
 from stealth_bot.vision import Detection, Vision
 
 
@@ -576,6 +576,35 @@ def check_reward_skip() -> None:
     print("✓ QC sau thưởng: bấm skip/đóng 1 lần, CTA playable tối đa 2 lần")
 
 
+def check_ad_network_profiles() -> None:
+    """Phân loại provider và chính sách khác nhau, stealth vẫn không biết."""
+    applovin = classify_ad_network(
+        "com.story.blast.video.play/com.applovin.adview.AppLovinFullscreenActivity"
+    )
+    assert applovin.name == "applovin" and applovin.pre_reward_store_flow, applovin
+    assert applovin.heuristic_close, applovin
+    assert not applovin.double_close_after_cta, applovin
+
+    mintegral = classify_ad_network(
+        "com.story.blast.video.play/com.mbridge.msdk.reward.player.MBRewardVideoActivity"
+    )
+    assert mintegral.name == "mintegral", mintegral
+    assert not mintegral.pre_reward_store_flow, mintegral
+    assert not mintegral.heuristic_close, mintegral
+    assert mintegral.double_close_after_cta and mintegral.cta_middle_opens_store, mintegral
+    assert mintegral.max_playable_cta_taps == 2, mintegral
+
+    bigo = classify_ad_network("com.story.blast.video.play/sg.bigo.ads.api.AdActivity")
+    assert bigo.name == "bigo", bigo
+
+    pangle = classify_ad_network("com.story.blast.video.play/com.bytedance.sdk.openadsdk.TTRewardVideoActivity")
+    assert pangle.name == "pangle", pangle
+
+    unknown = classify_ad_network("com.story.blast.video.play/com.foo.Bar")
+    assert unknown.name == "unknown" and not unknown.pre_reward_store_flow, unknown
+    print("✓ AdNetworkProfile: AppLovin/Mintegral/Bigo/Pangle/unknown chính sách riêng")
+
+
 def check_mintegral_double_close() -> None:
     """Mintegral: close góc phải → CTA giữa mở CH Play → back → close lại."""
     class EmptyVision:
@@ -783,6 +812,7 @@ def main() -> int:
     check_storyblast_ui_parser()
     check_storyblast_skip_flow()
     check_reward_skip()
+    check_ad_network_profiles()
     check_mintegral_double_close()
     check_store_back_limit()
     check_store_back_ui_close()

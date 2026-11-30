@@ -21,6 +21,68 @@ class Action:
     h: int = 0
 
 
+@dataclass(frozen=True)
+class AdNetworkProfile:
+    """Runtime profile cho từng nhà cung cấp QC.
+
+    Policy stealth vẫn không biết provider; riêng strategy target dùng profile
+    này để chọn cơ chế khác nhau (AppLovin/Mintegral/Pangle/Bigo...).
+    """
+    name: str
+    activity_keys: tuple[str, ...] = ()
+    pre_reward_store_flow: bool = False
+    heuristic_close: bool = False
+    close_fallback_box: Optional[tuple[int, int, int, int]] = None
+    double_close_after_cta: bool = False
+    cta_middle_opens_store: bool = False
+    cta_fallback_box: Optional[tuple[int, int, int, int]] = None
+    max_close_attempts: int = 3
+    max_playable_cta_taps: int = 0
+
+
+UNKNOWN_NETWORK = AdNetworkProfile("unknown")
+APPLOVIN_PROFILE = AdNetworkProfile(
+    "applovin",
+    activity_keys=("AppLovinFullscreenActivity", "AppLovinFullscreenImmersiveActivity"),
+    pre_reward_store_flow=True,
+    heuristic_close=True,
+    close_fallback_box=(1005, 159, 69, 69),
+    max_close_attempts=3,
+)
+MINTEGRAL_PROFILE = AdNetworkProfile(
+    "mintegral",
+    activity_keys=("MBRewardVideoActivity", "mbridge", "Mintegral"),
+    close_fallback_box=(1005, 159, 69, 69),
+    double_close_after_cta=True,
+    cta_middle_opens_store=True,
+    cta_fallback_box=(540, 1200, 400, 300),
+    max_close_attempts=3,
+    max_playable_cta_taps=2,
+)
+PANGLE_PROFILE = AdNetworkProfile(
+    "pangle",
+    activity_keys=("TTFullWebActivity", "TTReward", "bytedance", "OceanEngine", "Pangle"),
+    close_fallback_box=(1005, 159, 69, 69),
+    max_close_attempts=3,
+)
+BIGO_PROFILE = AdNetworkProfile(
+    "bigo",
+    activity_keys=("sg.bigo.ads", "Bigo"),
+    close_fallback_box=(1005, 159, 69, 69),
+    max_close_attempts=3,
+)
+AD_NETWORKS = (APPLOVIN_PROFILE, MINTEGRAL_PROFILE, PANGLE_PROFILE, BIGO_PROFILE)
+
+
+def classify_ad_network(foreground: str) -> AdNetworkProfile:
+    """Map foreground activity → profile. Không đưa thông tin này vào stealth."""
+    fg = foreground or ""
+    for profile in AD_NETWORKS:
+        if any(key in fg for key in profile.activity_keys):
+            return profile
+    return UNKNOWN_NETWORK
+
+
 class BaseStrategy:
     def __init__(self, vision: Vision, debug: bool = False):
         self.vision = vision
@@ -402,6 +464,10 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # Do app set FLAG_SECURE (scrcpy trả frame đen), CLI cấp trạng thái UI
         # qua uiautomator dump. Strategy chỉ đọc, không tự gọi Accessibility.
         self.ui_state: dict = {}
+        self._network: AdNetworkProfile = UNKNOWN_NETWORK
+
+    def _network_for(self, foreground: str) -> AdNetworkProfile:
+        return classify_ad_network(foreground)
 
     def _scaled_box(self, frame, bounds: tuple[int, int, int, int]):
         h, w = frame.shape[:2] if frame is not None else (1066, 480)
@@ -527,9 +593,12 @@ class StoryBlastStrategy(FlickJoyStrategy):
         return self._close_detection(frame, bounds)
 
     def _reward_close_bounds(
-        self, state: dict, now: float
+        self,
+        state: dict,
+        now: float,
+        network: AdNetworkProfile = UNKNOWN_NETWORK,
     ) -> Optional[tuple[int, int, int, int]]:
-        """Bounds close sau thưởng: dump tươi trước, latch dự phòng sau."""
+        """Bounds close sau thưởng: dump tươi → latch → fallback profile."""
         fresh = state.get("ad_skip")
         if fresh and now - float(state.get("at", now)) <= self.chain_stage_timeout:
             return fresh
@@ -546,7 +615,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         at = state.get("at")
         dump_fresh = at is None or now - float(at) <= self.chain_stage_timeout
         if self._reward_seen_at and now - self._reward_seen_at <= self.chain_stage_timeout and dump_fresh:
-            return self.CLOSE_CORNER_FALLBACK
+            return network.close_fallback_box or self.CLOSE_CORNER_FALLBACK
         return None
 
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
@@ -592,6 +661,8 @@ class StoryBlastStrategy(FlickJoyStrategy):
             # Giữ base strategy đồng bộ trạng thái QC/no-fill trong lúc ad chạy.
             super().decide(frame, foreground)
             self._chain_stage = 0
+            network = self._network_for(foreground)
+            self._network = network
 
             if self._store_seen:
                 # Về lại trang quảng cáo. Thời gian dwell đã đặt ở popup Hộp
@@ -603,11 +674,11 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 if reward_flow:
                     # Sau thưởng chỉ bấm nút góc phải từ dump/bounds đã latch.
                     # Heuristic giữa playable là CTA mở CH Play → lặp vô hạn.
-                    bounds = self._reward_close_bounds(state, now)
+                    bounds = self._reward_close_bounds(state, now, self._network)
                     if bounds:
                         closes.append(self._close_detection(frame, bounds))
                 else:
-                    if any(key in foreground for key in self.APPLOVIN_SKIP_KEYS):
+                    if self._network.pre_reward_store_flow or self._network.heuristic_close:
                         closes = list(self.vision.match(frame, "close"))
                         if frame is not None:
                             closes += self.vision.detect_close_heuristic(frame)
@@ -616,7 +687,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
                         closes.append(ui_close)
                 if (
                     closes
-                    and self._store_close_retries < self.max_skip_retries
+                    and self._store_close_retries < self._network.max_close_attempts
                     and self._ready("flow", 3.0)
                 ):
                     close = max(closes, key=lambda d: d.confidence)
@@ -641,7 +712,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
                     # bấm lại (Mintegral đôi khi cần 2 lần).
                     self._reward_skip_box = fresh
                 self._say_once("reward_seen", "QC báo đã thưởng → tìm nút skip")
-            bounds = self._reward_close_bounds(state, now)
+            bounds = self._reward_close_bounds(state, now, network)
             if (
                 self._reward_seen_at
                 and bounds
@@ -662,12 +733,13 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 self._reward_seen_at
                 and self._reward_skip_retries >= 1
                 and not self._store_seen
-                and self._cta_retries < self.MAX_PLAYABLE_CTA_TAPS
+                and (network.double_close_after_cta or network.cta_middle_opens_store)
+                and self._cta_retries < network.max_playable_cta_taps
                 and self._ready("flow", 3.0)
             ):
                 self._mark("flow")
                 self._cta_retries += 1
-                cta_box = state.get("ad_cta") or self.CTA_FALLBACK_BOX
+                cta_box = state.get("ad_cta") or network.cta_fallback_box or self.CTA_FALLBACK_BOX
                 x, y, bw, bh = self._scaled_box(frame, cta_box)
                 self._say(f"CTA playable → CH Play ({x},{y})")
                 return Action("tap", x, y, "flow", "playable_cta", bw, bh)
@@ -678,7 +750,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 self._reward_seen_at = 0.0
                 self._reward_skip_retries = 0
 
-            is_applovin = any(key in foreground for key in self.APPLOVIN_SKIP_KEYS)
+            is_applovin = network.pre_reward_store_flow
             if (
                 is_applovin
                 and now - self._passive_started_at >= self.skip_after
