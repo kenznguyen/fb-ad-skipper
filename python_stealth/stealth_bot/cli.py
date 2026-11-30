@@ -89,6 +89,11 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
         "gift_claim": None,
         "ad_rewarded": False,
         "ad_skip": None,
+        # Tốc độ phát: đặt 3.0x để video kết thúc và popup thưởng tự mở.
+        "speed_value": None,
+        "speed_settings": None,
+        "speed_menu_open": False,
+        "speed_3x": None,
     }
     # Dump có thể là của app host nếu nó giành focus lúc uiautomator chạy.
     # Không đọc text/bounds của màn hình khác (dễ tạo tap nhầm trong QC).
@@ -99,8 +104,11 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
     except ET.ParseError:
         return state
 
+    parent = {child: node for node in root.iter() for child in node}
     gift = False
     claim_node = None
+    speed_label_node = None
+    speed_texts: list[tuple[str, ET.Element]] = []
     skip_candidates: list[tuple[int, tuple[int, int, int, int]]] = []
     corner_candidates: list[tuple[int, int, int, int]] = []
     for node in root.iter("node"):
@@ -116,6 +124,14 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
             gift = True
         if text.strip() == "Nhận thưởng":
             claim_node = node
+        if text.strip() == "Cài đặt tốc độ":
+            speed_label_node = node
+        if text.strip() == "Tốc độ Phát lại":
+            state["speed_menu_open"] = True
+        if re.fullmatch(r"\d+(?:\.\d+)?[xX]", text.strip()):
+            speed_texts.append((text.strip(), node))
+            if text.strip().lower() == "3.0x":
+                state["speed_3x"] = _bounds_box(node.get("bounds", ""))
         # '13s left to be rewarded' là countdown, KHÔNG phải đã thưởng.
         if any(key in label for key in REWARD_TEXT_KEYS):
             state["ad_rewarded"] = True
@@ -134,6 +150,27 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
             and _is_close_corner(box)
         ):
             corner_candidates.append(box)
+
+    if speed_label_node is not None:
+        label_box = _bounds_box(speed_label_node.get("bounds", ""))
+        if label_box:
+            # Nhãn nằm cạnh số tốc độ trên cùng một overlay. Chọn số gần nhất
+            # để không lấy nhầm 3.0x trong menu đang mở ở nơi khác.
+            nearest = min(
+                speed_texts,
+                key=lambda item: abs(
+                    (_bounds_box(item[1].get("bounds", "")) or (0, 0, 0, 0))[1]
+                    - label_box[1]
+                ),
+                default=None,
+            )
+            if nearest:
+                state["speed_value"] = nearest[0]
+        ancestor = parent.get(speed_label_node)
+        while ancestor is not None and ancestor.get("clickable") != "true":
+            ancestor = parent.get(ancestor)
+        if ancestor is not None:
+            state["speed_settings"] = _bounds_box(ancestor.get("bounds", ""))
 
     if gift and claim_node is not None:
         state["gift_claim"] = _bounds_box(claim_node.get("bounds", ""))

@@ -64,9 +64,9 @@ Cắt vùng nút từ `frame.png` ở trên, lưu vào thư mục template tươ
 
 ### StoryBlast: auto-chain trên tab Clip nhanh
 
-Mặc định `StoryBlastStrategy` **không bấm Piggy Bank**: nút đó mở popup `Thưởng Đặc Biệt` có đồng hồ ~14 giờ, không phải popup thưởng. Bot chỉ bấm khi popup **Hộp quà `Phần thưởng!`** xuất hiện:
+Mặc định `StoryBlastStrategy` **không bấm Piggy Bank** và **không bấm vào hình hộp quà trên feed**. Trước hết bot đặt **tốc độ phát `3.0x`**: UI dump báo nhãn `1.0X` + `Cài đặt tốc độ`, bot bấm parent clickable chứa nhãn (bounds thay đổi khi player hiện điều khiển), rồi chọn `3.0x` trong menu `Tốc độ Phát lại`. Video kết thúc thì popup thưởng tự mở; bot mới xử lý tiếp:
 
-1. CLI đọc UI dump (`uiautomator dump`) mỗi giây để nhận diện popup `Phần thưởng!`. Khi popup mở, UI hierarchy ẩn tab bar nên không đọc được trạng thái `Clip nhanh`; gate dùng package focus + chính popup này thay vì tab bar. Popup `Thưởng Đặc Biệt` (có đồng hồ) bị loại hoàn toàn.
+1. CLI đọc UI dump (`uiautomator dump`) mỗi giây để nhận diện tốc độ phát và popup `Phần thưởng!`. Khi popup mở, UI hierarchy ẩn tab bar nên không đọc được trạng thái `Clip nhanh`; gate dùng package focus + chính popup này thay vì tab bar. Popup `Thưởng Đặc Biệt` (có đồng hồ) bị loại hoàn toàn.
 2. Lấy bounds thật của nút `Nhận thưởng` (trên thiết bị quan sát được `[469,1479][697,1526]`, center `(583,1502)`), scale từ tọa độ device 1080×2400 sang tọa độ frame scrcpy. **Dwell ngẫu nhiên ngay trên popup** trước khi bấm (`--chain-delay` mặc định 12s, jitter ±20%), rồi bấm qua scrcpy control. Đây là chỗ dành thời gian giả người, không dời vào video QC.
 3. Chờ QC như thường. Popup biến mất trước khi bấm thì reset; cooldown `--chain-cooldown` mặc định 90s giữa 2 lần nhận.
 4. QC hiện `you have been rewarded` thì bấm ngay nút skip/đóng do UI dump báo (xem đoạn trên), không chờ phát hết video; nếu bấm lần đầu chưa đóng thì bấm lại cùng tọa độ (tối đa 3 lần). Không chờ tự đóng.

@@ -381,6 +381,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # lại cùng tọa độ nếu dump sau không còn thấy node đó.
         self._reward_skip_box: Optional[tuple[int, int, int, int]] = None
         self._store_close_retries = 0
+        # Tốc độ phát 3.0x: video kết thúc → popup thưởng tự mở, không cần
+        # bấm vào hình hộp quà trên feed.
+        self._speed_at = 0.0
         self._chain_stage = 0          # 0 = chờ popup Hộp quà, 1 = chờ bấm Nhận thưởng
         self._chain_at = 0.0
         self._chain_due = 0.0
@@ -388,6 +391,37 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # Do app set FLAG_SECURE (scrcpy trả frame đen), CLI cấp trạng thái UI
         # qua uiautomator dump. Strategy chỉ đọc, không tự gọi Accessibility.
         self.ui_state: dict = {}
+
+    def _scaled_box(self, frame, bounds: tuple[int, int, int, int]):
+        h, w = frame.shape[:2] if frame is not None else (1066, 480)
+        dx, dy, dw, dh = bounds
+        return (
+            int(w * dx / self.UI_W),
+            int(h * dy / self.UI_H),
+            max(6, int(w * dw / self.UI_W)),
+            max(6, int(h * dh / self.UI_H)),
+        )
+
+    def _speed_action(self, frame, state: dict, now: float) -> Optional[Action]:
+        """Đặt tốc độ phát 3.0x để popup thưởng tự mở khi hết video."""
+        if now - self._speed_at < 5.0:
+            return None
+        if state.get("speed_menu_open") and state.get("speed_3x"):
+            x, y, bw, bh = self._scaled_box(frame, state["speed_3x"])
+            self._speed_at = now
+            self._mark("tap")
+            self._say("chọn tốc độ phát 3.0x")
+            return Action("tap", x, y, "tap", "speed_3x", bw, bh)
+
+        value = (state.get("speed_value") or "").lower()
+        settings = state.get("speed_settings")
+        if value and value != "3.0x" and settings:
+            x, y, bw, bh = self._scaled_box(frame, settings)
+            self._speed_at = now
+            self._mark("tap")
+            self._say("mở Cài đặt tốc độ để chọn 3.0x")
+            return Action("tap", x, y, "tap", "speed_settings", bw, bh)
+        return None
 
     def _auto_chain(self, frame, foreground: str, now: float) -> Optional[Action]:
         """Popup Hộp quà 'Phần thưởng!' → bấm 'Nhận thưởng'.
@@ -418,8 +452,12 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # popup 'Phần thưởng!' là gate đủ tin cậy; clip_tab_ok chỉ để tham khảo.
         claim = state.get("gift_claim")
         if not claim:
+            # Chưa có popup: nếu tốc độ phát chưa phải 3.0x thì mở menu cài đặt
+            # tốc độ rồi chọn 3.0x. Video hết sẽ tự bật popup nhận thưởng; bot
+            # không cần bấm vào hình hộp quà trên feed.
+            speed_action = self._speed_action(frame, state, now)
             self._chain_stage = 0
-            return None
+            return speed_action
 
         if self._chain_stage == 0:
             # Nghỉ ngẫu nhiên NGAY TRÊN POPUP, trước khi bấm Nhận thưởng.

@@ -198,6 +198,50 @@ def check_storyblast_auto_chain() -> None:
     print("✓ StoryBlast auto-chain: Hộp quà → Nhận thưởng, scale device → frame scrcpy")
 
 
+def check_speed_setting() -> None:
+    """StoryBlast: đặt 3.0x thay vì bấm hình hộp quà trên feed."""
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    fg = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
+    story = StoryBlastStrategy(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=0.0, chain_cooldown=0.0
+    )
+    frame = np.zeros((960, 432, 3), dtype=np.uint8)
+    story.ui_state = {
+        "clip_tab_ok": True, "timer_popup": False,
+        "speed_value": "1.0X",
+        "speed_settings": (953, 1552, 220, 144),
+        "at": time.monotonic(),
+    }
+    story._speed_at = time.monotonic() - 6.0
+    settings = story.decide(frame, fg)
+    assert settings is not None and settings.reason == "speed_settings", settings
+    assert (settings.x, settings.y) == (381, 620), settings
+
+    story._speed_at = time.monotonic() - 6.0
+    story.ui_state = {
+        "clip_tab_ok": True, "timer_popup": False,
+        "speed_menu_open": True, "speed_3x": (540, 1743, 71, 45),
+        "at": time.monotonic(),
+    }
+    option = story.decide(frame, fg)
+    assert option is not None and option.reason == "speed_3x", option
+    assert (option.x, option.y) == (216, 697), option
+
+    story._speed_at = time.monotonic() - 6.0
+    story.ui_state = {
+        "clip_tab_ok": True, "timer_popup": False,
+        "speed_value": "3.0x", "at": time.monotonic(),
+    }
+    assert story.decide(frame, fg) is None, "đã 3.0x thì chỉ chờ popup tự mở"
+    print("✓ StoryBlast: mở cài đặt tốc độ → chọn 3.0x, không bấm hộp quà")
+
+
 def check_popup_dwell() -> None:
     """Dwell đặt trên popup Hộp quà, không dời vào video QC."""
     class EmptyVision:
@@ -394,6 +438,27 @@ def check_storyblast_ui_parser() -> None:
 
     empty = storyblast_ui_state("<hierarchy />")
     assert empty["gift_claim"] is None and not empty["clip_tab_ok"], empty
+
+    feed_speed = storyblast_ui_state(
+        '<hierarchy package="com.story.blast.video.play">'
+        '<node clickable="true" bounds="[843,1480][1063,1624]">'
+        '<node text="1.0X" bounds="[930,1514][974,1544]" />'
+        '<node text="Cài đặt tốc độ" bounds="[875,1590][1030,1624]" />'
+        '</node></hierarchy>',
+        "com.story.blast.video.play",
+    )
+    assert feed_speed["speed_value"] == "1.0X", feed_speed
+    assert feed_speed["speed_settings"] == (953, 1552, 220, 144), feed_speed
+    assert feed_speed["speed_3x"] is None, feed_speed
+
+    menu_speed = storyblast_ui_state(
+        '<hierarchy package="com.story.blast.video.play">'
+        '<node text="Tốc độ Phát lại" bounds="[66,1574][358,1626]" />'
+        '<node text="3.0x" bounds="[505,1721][576,1766]" /></hierarchy>',
+        "com.story.blast.video.play",
+    )
+    assert menu_speed["speed_menu_open"] is True, menu_speed
+    assert menu_speed["speed_3x"] == (540, 1743, 71, 45), menu_speed
 
     countdown = storyblast_ui_state(
         '<hierarchy><node text="13s left to be rewarded" bounds="[28,125][361,194]" />'
@@ -715,6 +780,7 @@ def main() -> int:
     check_cli_defaults()
     check_storyblast_gate()
     check_storyblast_auto_chain()
+    check_speed_setting()
     check_popup_dwell()
     check_storyblast_chain_tab_gate()
     check_storyblast_ui_parser()
