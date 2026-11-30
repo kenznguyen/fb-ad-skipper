@@ -40,7 +40,7 @@ TUNNEL_ENABLE = "1"
 # Control message types
 TYPE_BACK_OR_SCREEN_ON = 4
 TYPE_INJECT_TOUCH_EVENT = 2
-ACTION_DOWN, ACTION_UP, ACTION_MOVE = 0, 1, 2
+ACTION_DOWN, ACTION_UP = 0, 1
 # scrcpy dùng VIRTUAL_FINGER (-3) cho tap chuột giả; server ép buttons=0
 # với mọi touch, nên dùng -3 + buttons=0 để khớp client chính chủ.
 POINTER_VIRTUAL_FINGER = (1 << 64) - 3  # -3 dạng unsigned 64-bit
@@ -88,7 +88,6 @@ class ScrcpyClient:
         self._stop = threading.Event()
         self._lock = threading.Lock()
         self._control_lock = threading.Lock()
-        self._connected = threading.Event()
         self._latest: Optional[np.ndarray] = None
         self._frame_size = 0
         self.width = 0
@@ -128,7 +127,9 @@ class ScrcpyClient:
             os.makedirs(folder, exist_ok=True)
         part = self.server_jar + ".part"
         try:
-            urllib.request.urlretrieve(SERVER_URL, part)
+            with urllib.request.urlopen(SERVER_URL, timeout=60) as resp:
+                with open(part, "wb") as fh:
+                    shutil.copyfileobj(resp, fh)
             actual = _sha256(part)
             if actual != SERVER_SHA256:
                 raise RuntimeError(
@@ -190,7 +191,6 @@ class ScrcpyClient:
                 # Mỗi lần thử push lại vì scrcpy CleanUp xoá jar sau khi server thoát.
                 self._ensure_server()
                 self.adb.remove_forward(LOCAL_FORWARD)
-                self.adb.remove_reverse(LOCAL_FORWARD)
                 # tunnel_forward=true: server listen trên localabstract:scrcpy,
                 # adb forward chuyển cổng local tới socket đó; client connect vào cổng local.
                 self.adb.forward(LOCAL_FORWARD, ABSTRACT_NAME)
@@ -240,7 +240,6 @@ class ScrcpyClient:
                 # Server mở video socket trước, rồi control socket (audio=false).
                 self._video = connect()
                 self._control = connect()
-                self._connected.set()
 
                 try:
                     name_bytes = self._recv_exact(self._video, 64)
@@ -270,7 +269,6 @@ class ScrcpyClient:
                     except Exception:
                         pass
                 self._video = self._control = None
-                self._connected.clear()
                 self._kill_server()
                 self.adb.remove_forward(LOCAL_FORWARD)
                 time.sleep(0.5)
@@ -411,19 +409,6 @@ class ScrcpyClient:
         time.sleep(max(0.02, hold_ms / 1000.0))
         return self._send(self._touch(ACTION_UP, x, y, buttons=0))
 
-    def swipe(
-        self, x1: int, y1: int, x2: int, y2: int,
-        duration_ms: int = 320, steps: int = 10,
-    ) -> bool:
-        ok = self._send(self._touch(ACTION_DOWN, int(x1), int(y1), buttons=0))
-        for i in range(1, steps + 1):
-            ratio = i / steps
-            x = x1 + (x2 - x1) * ratio
-            y = y1 + (y2 - y1) * ratio
-            ok = self._send(self._touch(ACTION_MOVE, int(x), int(y), buttons=0)) and ok
-            time.sleep(max(0.01, duration_ms / 1000.0 / steps))
-        return self._send(self._touch(ACTION_UP, int(x2), int(y2), buttons=0)) and ok
-
     def back(self) -> bool:
         # scrcpy v5 đọc 1 byte action rồi inject KeyEvent với chính action đó.
         # Gửi mỗi ACTION_DOWN khiến phím BACK bị giữ (không có UP) → vô hiệu.
@@ -455,5 +440,4 @@ class ScrcpyClient:
                     pass
             self._ffmpeg = None
         self._kill_server()
-        self._connected.clear()
         self.adb.remove_forward(LOCAL_FORWARD)

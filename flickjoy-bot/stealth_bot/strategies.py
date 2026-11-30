@@ -64,17 +64,40 @@ BIGO_PROFILE = AdNetworkProfile(
 )
 AD_NETWORKS = (APPLOVIN_PROFILE, MINTEGRAL_PROFILE, PANGLE_PROFILE, BIGO_PROFILE)
 
+# Activity fullscreen của SDK quảng cáo. Quan sát trên máy thật (Redmi
+# M2012K10C): FlickJoy phục vụ QC thưởng bằng AppLovin, StoryBlast bằng
+# Mintegral; cùng một APK có thể nhận thêm mạng khác qua MAX mediation.
+# Đang ở các activity này nghĩa là QC đang chạy: không bấm claim và không
+# được tính reward_wait là no-fill.
+PASSIVE_AD_ACTIVITIES = (
+    "AppLovinFullscreenActivity",
+    "AppLovinFullscreenImmersiveActivity",
+    "MBRewardVideoActivity",
+    "TTRewardVideoActivity",
+    "TTRewardExpressVideoActivity",
+    "TTFullScreenExpressVideoActivity",
+    "ATRewardVideoActivity",
+    "VungleActivity",
+    "InneractiveFullscreenAdActivity",
+    "InMobiAdActivity",
+    "sg.bigo.ads.api.AdActivity",
+)
+
 
 def classify_ad_network(foreground: str) -> AdNetworkProfile:
     """Map foreground activity → profile. Không đưa thông tin này vào stealth."""
-    fg = foreground or ""
+    fg = (foreground or "").lower()
     for profile in AD_NETWORKS:
-        if any(key in fg for key in profile.activity_keys):
+        if any(key.lower() in fg for key in profile.activity_keys):
             return profile
     return UNKNOWN_NETWORK
 
 
 class BaseStrategy:
+    # Mặc định đứng im khi QC fullscreen đang chạy; FlickJoy override = False
+    # để vẫn bấm nút đóng bằng template/heuristic.
+    IDLE_DURING_PASSIVE_AD = True
+
     def __init__(self, vision: Vision, debug: bool = False):
         self.vision = vision
         self.debug = debug
@@ -139,6 +162,10 @@ class FlickJoyStrategy(BaseStrategy):
     """Popup 'Đã tích lũy': NHÂN ĐÔI tối đa 3 lần/task, rồi Nhận ít hơn, reset."""
 
     MAX_DOUBLE = 3
+    # FlickJoy đóng QC bằng template/heuristic (không có UI dump như
+    # StoryBlast), nên vẫn chạy nhánh close trong lúc ad foreground; chỉ
+    # không tính reward_wait là no-fill.
+    IDLE_DURING_PASSIVE_AD = False
 
     def __init__(
         self,
@@ -153,9 +180,11 @@ class FlickJoyStrategy(BaseStrategy):
         package: str = "com.popreels.dramas",
         reward_activity_keys: tuple[str, ...] = ("TaskGZActivity", "congratulation"),
         ad_web_keys: tuple[str, ...] = (
-            "TTFullWebActivity", "Pangle", "bytedance", "OceanEngine",
+            "TTFullWebActivity", "TTLandingPageActivity",
+            "TTPlayableLandingPageActivity", "TTWebsiteActivity",
+            "TTAppOpenAdActivity", "OceanEngine",
         ),
-        passive_ad_activity_keys: tuple[str, ...] = (),
+        passive_ad_activity_keys: tuple[str, ...] = PASSIVE_AD_ACTIVITIES,
     ):
         super().__init__(vision, debug)
         # Một task = một popup; đếm chung cho mọi biến thể template của nút
@@ -223,8 +252,9 @@ class FlickJoyStrategy(BaseStrategy):
 
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
         now = time.monotonic()
-        in_passive_ad = bool(foreground) and any(
-            key in foreground for key in self.passive_ad_activity_keys
+        fg = foreground.lower()
+        in_passive_ad = bool(fg) and any(
+            key.lower() in fg for key in self.passive_ad_activity_keys
         )
         if in_passive_ad and not self._in_passive_ad:
             self._say("quảng cáo fullscreen → chờ QC kết thúc")
@@ -249,8 +279,8 @@ class FlickJoyStrategy(BaseStrategy):
         # Chỉ tác động khi FlickJoy (hoặc web ad của nó) đang có focus. Không
         # bao giờ bấm vào màn hình ai.antigem dù vision có nhận nhầm template.
         if foreground:
-            is_ad_web = any(key in foreground for key in self.ad_web_keys)
-            is_target = self.package in foreground or is_ad_web
+            is_ad_web = any(key.lower() in fg for key in self.ad_web_keys)
+            is_target = self.package.lower() in fg or is_ad_web
             if not is_target:
                 # Không tin vision khi focus đang ở app khác: scrcpy có thể
                 # giữ frame cũ của popup trong lúc chuyển màn hình.
@@ -269,7 +299,7 @@ class FlickJoyStrategy(BaseStrategy):
             # của package đều được phép nhận thưởng.
             on_reward = (
                 not self.reward_activity_keys
-                or any(key in foreground for key in self.reward_activity_keys)
+                or any(key.lower() in fg for key in self.reward_activity_keys)
             )
         else:
             # dumpsys lỗi hoặc chưa có mCurrentFocus: không coi là "đang ở popup
@@ -278,22 +308,15 @@ class FlickJoyStrategy(BaseStrategy):
             return None
 
         if in_passive_ad:
-            return None
+            if self.IDLE_DURING_PASSIVE_AD:
+                return None
+            # Giữ heuristic X sống trong suốt QC: nút đóng AppLovin thường chỉ
+            # hiện sau khi hết video (>30s kể từ lúc bấm claim).
+            self.ad_context_until = max(self.ad_context_until, now + 5.0)
 
-        doubles = self.vision.match(frame, "double") if on_reward else []
-        less = self.vision.match(frame, "less") if on_reward else []
-        claims = self.vision.match(frame, "claim") if on_reward and self.claim_enabled else []
         closes = self.vision.match(frame, "close")
-        closes += [
-            d for d in self.vision.detect_close_heuristic(frame)
-            if now < self.ad_context_until
-        ]
-
-        if not (doubles or less or claims or closes):
-            if self.ad_started_at and now - self.ad_started_at > 120:
-                self.ad_started_at = 0.0
-                return Action(kind="restart", reason="ad_stuck")
-            return None
+        if now < self.ad_context_until:
+            closes += self.vision.detect_close_heuristic(frame)
 
         # QC đang mở: chờ nhịp 'ad' (stealth áp dụng tối thiểu 35s cho QC thưởng).
         if closes:
@@ -310,6 +333,22 @@ class FlickJoyStrategy(BaseStrategy):
             return None
 
         if now < self.no_fill_until:
+            return None
+
+        doubles = self.vision.match(frame, "double") if on_reward else []
+        # Chỉ match "Nhận ít hơn" khi không có nút NHÂN ĐÔI sẽ bấm ngay.
+        will_double = (
+            bool(doubles)
+            and self.double_count < self.MAX_DOUBLE
+            and self._ready("claim", self.claim_cooldown)
+        )
+        less = self.vision.match(frame, "less") if on_reward and not will_double else []
+        claims = self.vision.match(frame, "claim") if on_reward and self.claim_enabled else []
+
+        if not (doubles or less or claims):
+            if self.ad_started_at and now - self.ad_started_at > 120:
+                self.ad_started_at = 0.0
+                return Action(kind="restart", reason="ad_stuck")
             return None
 
         # Popup nhân đôi.
@@ -368,20 +407,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
     """
 
     PACKAGE = "com.story.blast.video.play"
-    # Manifest khai báo MAX mediation với nhiều mạng; quảng cáo thưởng có thể
-    # do bất kỳ activity nào dưới đây phục vụ (đã quan sát AppLovin + Mintegral).
-    PASSIVE_AD_ACTIVITIES = (
-        "AppLovinFullscreenActivity",
-        "AppLovinFullscreenImmersiveActivity",
-        "MBRewardVideoActivity",
-        "TTRewardVideoActivity",
-        "TTRewardExpressVideoActivity",
-        "ATRewardVideoActivity",
-        "VungleActivity",
-        "InneractiveFullscreenAdActivity",
-        "InMobiAdActivity",
-        "sg.bigo.ads.api.AdActivity",
-    )
+    # StoryBlast đóng QC bằng UI dump (auto-chain), nên base strategy chỉ cần
+    # đồng bộ trạng thái no-fill rồi đứng im trong lúc ad chạy.
+    IDLE_DURING_PASSIVE_AD = True
     AD_WEB_ACTIVITIES = (
         "TTLandingPageActivity",
         "TTPlayableLandingPageActivity",
@@ -393,7 +421,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
     # Ngưỡng no-fill: bấm claim mà không thấy activity QC trong 120s. Đây KHÔNG
     # phải timeout playable — QC không tự đóng, cần bấm skip sau khi có thưởng.
     REWARD_WAIT = 120.0
-    STORE_ACTIVITIES = ("com.android.vending", "com.google.android.finsky")
+    STORE_ACTIVITIES = ("com.android.vending", "com.google.android.finsky", "com.xiaomi.market")
     # Skip hiện ở góc trái trên khi playable sang trang 2/2 và hết countdown.
     # Tỷ lệ tính theo frame scrcpy (480x1066), tương đương ~(81,180)/1080x2400.
     SKIP_X_RATIO = 0.075
@@ -433,7 +461,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
     def __init__(self, vision: Vision, debug: bool = False, **kwargs):
         kwargs.setdefault("package", self.PACKAGE)
         kwargs.setdefault("reward_activity_keys", ())
-        kwargs.setdefault("passive_ad_activity_keys", self.PASSIVE_AD_ACTIVITIES)
+        kwargs.setdefault("passive_ad_activity_keys", PASSIVE_AD_ACTIVITIES)
         kwargs.setdefault("ad_web_keys", self.AD_WEB_ACTIVITIES)
         kwargs.setdefault("reward_wait", self.REWARD_WAIT)
         self.store_activity_keys = kwargs.pop(
@@ -541,10 +569,11 @@ class StoryBlastStrategy(FlickJoyStrategy):
         """
         if not self.auto_chain:
             return None
-        if not foreground or self.package not in foreground:
+        fg = (foreground or "").lower()
+        if not fg or self.package.lower() not in fg:
             self._chain_stage = 0
             return None
-        if any(key in foreground for key in self.ad_web_keys):
+        if any(key.lower() in fg for key in self.ad_web_keys):
             return None
         if now < self.no_fill_until or now < self._chain_until:
             return None
@@ -660,11 +689,12 @@ class StoryBlastStrategy(FlickJoyStrategy):
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
         now = time.monotonic()
         state = self.ui_state or {}
-        in_ad = bool(foreground) and any(
-            key in foreground for key in self.passive_ad_activity_keys
+        fg = (foreground or "").lower()
+        in_ad = bool(fg) and any(
+            key.lower() in fg for key in self.passive_ad_activity_keys
         )
-        in_store = bool(foreground) and any(
-            key in foreground for key in self.store_activity_keys
+        in_store = bool(fg) and any(
+            key.lower() in fg for key in self.store_activity_keys
         )
 
         # Skip góc trái đẩy sang CH Play. Không bấm gì trên store; chỉ back()

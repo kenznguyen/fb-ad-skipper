@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import subprocess
-import time
 from typing import List, Optional
 
 
@@ -12,7 +11,6 @@ class Adb:
         self.binary = binary
         self.serial = serial
         self.last_stderr = ""
-        self.last_returncode = 0
 
     def base(self) -> List[str]:
         cmd = [self.binary]
@@ -28,12 +26,10 @@ class Adb:
             )
         except subprocess.TimeoutExpired as exc:
             self.last_stderr = f"timeout {timeout}s"
-            self.last_returncode = 124
             raise RuntimeError(
                 f"adb timeout: {' '.join(cmd)} timed out after {timeout}s"
             ) from exc
         self.last_stderr = (result.stderr or "").strip()
-        self.last_returncode = result.returncode
         if check and result.returncode != 0:
             raise RuntimeError(
                 f"adb thất bại: {' '.join(cmd)} -> {self.last_stderr}"
@@ -61,16 +57,6 @@ class Adb:
             if parts and parts[0] == self.serial:
                 return parts[1] if len(parts) > 1 else "unknown"
         return "absent"
-
-    def reverse(self, remote: str, local: str) -> None:
-        """adb reverse: cổng local trên máy → socket trên thiết bị."""
-        self.run("reverse", remote, local, check=True)
-
-    def remove_reverse(self, remote: str) -> None:
-        try:
-            self.run("reverse", "--remove", remote)
-        except Exception:
-            pass
 
     def forward(self, local: str, remote: str) -> None:
         """adb forward: cổng local trên máy → socket trên thiết bị."""
@@ -167,7 +153,3 @@ class Adb:
 
     def force_stop(self, package: str) -> None:
         self.shell(f"am force-stop {package}")
-
-    @staticmethod
-    def sleep(seconds: float) -> None:
-        time.sleep(max(0.0, seconds))

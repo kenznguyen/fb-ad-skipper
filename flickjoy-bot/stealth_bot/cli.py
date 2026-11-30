@@ -340,7 +340,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
     parser.add_argument(
         "--capture-xml-dir", default=None,
-        help="StoryBlast: lưu XML trước/sau skip/CTA/store/close để cải thiện parser (tùy chọn)",
+        help="StoryBlast: lưu mỗi UI dump thành stream_*.xml để cải thiện parser (tùy chọn)",
     )
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
     parser.add_argument("--dry-run", action="store_true", help="chỉ log, không bấm")
@@ -375,30 +375,6 @@ def _restore_focus(adb: Adb, component: str) -> None:
             print(f"[bot] am start đã gọi nhưng focus chưa thấy {package}: {focus}")
     except Exception as exc:
         print(f"[bot] không focus lại được: {exc}")
-
-
-def _capture_xml(
-    adb: Adb,
-    capture_dir: str,
-    stamp: str,
-    last_xml: str,
-) -> None:
-    os.makedirs(capture_dir, exist_ok=True)
-    if last_xml:
-        with open(os.path.join(capture_dir, f"before_{stamp}.xml"), "w", encoding="utf-8") as fh:
-            fh.write(last_xml)
-    try:
-        time.sleep(0.8)
-        post = adb.shell(UI_DUMP_COMMAND, timeout=30)
-        for _ in range(2):
-            if post.strip().startswith("<"):
-                break
-            time.sleep(0.5)
-            post = adb.shell(UI_DUMP_COMMAND, timeout=30)
-        with open(os.path.join(capture_dir, f"after_{stamp}.xml"), "w", encoding="utf-8") as fh:
-            fh.write(post)
-    except Exception:
-        pass
 
 
 def main(argv=None) -> int:
@@ -469,7 +445,6 @@ def main(argv=None) -> int:
     saved = False
     foreground = ""
     next_fg_check = 0.0
-    last_xml = ""
     last_ui_seq = 0
     stream_count = 0
     last_frames = client.frames_received
@@ -479,7 +454,6 @@ def main(argv=None) -> int:
     if args.target == "storyblast" and not args.snapshot:
         ui_worker = UiDumpWorker(adb)
         ui_worker.start()
-    capture_reasons = {"skip_after_reward", "playable_cta", "store_back", "close_after_store"}
     try:
         while True:
             now = time.monotonic()
@@ -534,7 +508,6 @@ def main(argv=None) -> int:
                 xml, at, seq = ui_worker.latest()
                 if seq != last_ui_seq:
                     last_ui_seq = seq
-                    last_xml = xml
                     if args.capture_xml_dir and PACKAGES["storyblast"] in xml:
                         # Reuse chính dump của bot: không chạy collector
                         # external song song (sẽ giành `uiautomator dump`
@@ -572,28 +545,12 @@ def main(argv=None) -> int:
                     ok = client.back() if not args.dry_run else True
                     policy.note(action.stealth_kind, ok)
                     strategy.note_result(action, ok)
-                    if (
-                        args.capture_xml_dir
-                        and not args.dry_run
-                        and action.reason in capture_reasons
-                        and args.target == "storyblast"
-                    ):
-                        stamp = f"{int(time.time() * 1000)}_{action.reason}"
-                        _capture_xml(adb, args.capture_xml_dir, stamp, last_xml)
                 else:
                     policy.wait_for(action.stealth_kind)
                     x, y = policy.jitter(action.x, action.y, action.w, action.h)
                     ok = client.tap(x, y) if not args.dry_run else True
                     policy.note(action.stealth_kind, ok)
                     strategy.note_result(action, ok)
-                    if (
-                        args.capture_xml_dir
-                        and not args.dry_run
-                        and action.reason in capture_reasons
-                        and args.target == "storyblast"
-                    ):
-                        stamp = f"{int(time.time() * 1000)}_{action.reason}"
-                        _capture_xml(adb, args.capture_xml_dir, stamp, last_xml)
                     if args.debug and ok:
                         imwrite(
                             os.path.join(os.path.dirname(args.snapshot or "debug.png"),

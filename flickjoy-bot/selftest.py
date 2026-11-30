@@ -10,6 +10,7 @@ import os
 import random
 import tempfile
 import time
+from io import BytesIO
 
 import numpy as np
 from PIL import Image
@@ -116,20 +117,91 @@ def check_vision_prepare() -> None:
     print("✓ Vision.prepare dùng lại gray/integral/FFT trong cùng frame")
 
 
-def check_detect_balls_saturation() -> None:
-    """diff*255 trong int16 từng tràn → banh vàng sáng bị bỏ qua."""
-    frame = np.zeros((100, 100, 3), dtype=np.uint8)
-    # BGR vàng kim: hue 30, sat 255. diff=255 làm int16 tràn trước khi sửa.
-    frame[20:60, 20:60] = (0, 128, 255)
+def check_template_cache() -> None:
+    """FFT/integral của template phải dùng lại qua các frame, không tính lại."""
+    rng = np.random.default_rng(29)
+    template = rng.integers(0, 256, size=(30, 40, 3), dtype=np.uint8)
+    frame = np.zeros((300, 240, 3), dtype=np.uint8)
+    frame[60:90, 50:90] = template
 
     with tempfile.TemporaryDirectory() as folder:
-        vision = Vision(folder)
-        centers = vision.detect_balls(frame)
+        vision = Vision(folder, threshold=0.9)
+        vision.templates["double"] = [template.copy()]
+        assert vision.match(frame, "double"), "phải detect được template"
+        cached = len(vision._template_cache)
+        assert cached > 0, "phải cache FFT/integral của template"
+        vision.match(frame, "double")
+        assert len(vision._template_cache) == cached, "không được tính lại"
+        vision.match(frame.copy(), "double")
+        assert len(vision._template_cache) == cached, "frame mới vẫn dùng cache"
+    print("✓ template FFT/integral cache dùng lại qua các frame")
 
-    assert len(centers) == 1, centers
-    x, y = centers[0]
-    assert abs(x - 39) <= 2 and abs(y - 39) <= 2, centers
-    print("✓ detect_balls không tràn int16, nhận banh vàng sáng")
+
+def check_focus_case_insensitive() -> None:
+    """Activity thật thường viết hoa; gate focus không được phân biệt hoa thường."""
+    class DoubleVision:
+        def match(self, frame, kind):
+            if kind == "double":
+                return [Detection("double", 100, 100, 40, 40, 0.9)]
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    fg = "com.popreels.dramas/com.popreels.dramas.CongratulationActivity"
+    flick = FlickJoyStrategy(DoubleVision(), claim_cooldown=0.0)  # type: ignore[arg-type]
+    action = flick.decide(None, fg)
+    assert action is not None and action.reason.startswith("double"), action
+    assert classify_ad_network("com.x.BYTEDANCE.Ad").name == "pangle"
+    assert classify_ad_network("com.x.MINTEGRAL.Ad").name == "mintegral"
+    print("✓ focus/network khớp không phân biệt hoa thường")
+
+
+def check_flickjoy_passive_ad() -> None:
+    """Activity QC fullscreen không được tính no-fill; web ad vẫn back()."""
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    ad = "com.popreels.dramas/com.applovin.adview.AppLovinFullscreenActivity"
+    popup = "com.popreels.dramas/com.popreels.dramas.CongratulationActivity"
+    feed = "com.popreels.dramas/com.wz.drama.main.MainActivity"
+
+    flick = FlickJoyStrategy(  # type: ignore[arg-type]
+        EmptyVision(), claim_cooldown=999.0, reward_wait=1.0
+    )
+    flick.pending_reward_at = time.monotonic() - 5.0
+    assert flick.decide(None, ad) is None
+    assert flick.pending_reward_at != 0.0, "QC đang chạy nhưng bị tính no-fill"
+    assert flick.no_fill_streak == 0, flick.no_fill_streak
+
+    # QC đóng (về popup thưởng) → reset pending, không no-fill oan.
+    assert flick.decide(None, popup) is None
+    assert flick.pending_reward_at == 0.0, "QC đóng xong nhưng không reset pending"
+
+    # Web ad Pangle vẫn back(); video thưởng Pangle thì không.
+    web = flick.decide(
+        None,
+        "com.popreels.dramas/com.bytedance.sdk.openadsdk.activity.TTFullWebActivity",
+    )
+    assert web is not None and web.kind == "back", web
+    flick.last_action_at.clear()
+    assert flick.decide(
+        None,
+        "com.popreels.dramas/com.bytedance.sdk.openadsdk.activity.TTRewardVideoActivity",
+    ) is None
+
+    # Không có activity QC (no-fill thật) vẫn phải báo sau reward_wait.
+    fresh = FlickJoyStrategy(  # type: ignore[arg-type]
+        EmptyVision(), claim_cooldown=999.0, reward_wait=1.0
+    )
+    fresh.pending_reward_at = time.monotonic() - 5.0
+    assert fresh.decide(None, feed) is None
+    assert fresh.no_fill_streak == 1, fresh.no_fill_streak
+    print("✓ FlickJoy: QC AppLovin không no-fill, web ad vẫn back()")
 
 
 def check_size_aware_jitter() -> None:
@@ -987,7 +1059,7 @@ def check_server_hash() -> None:
     good = b"z" * 100_001
     bad = b"y" * 100_001
     original_hash = scrcpy_mod.SERVER_SHA256
-    original_download = scrcpy_mod.urllib.request.urlretrieve
+    original_download = scrcpy_mod.urllib.request.urlopen
     try:
         with tempfile.TemporaryDirectory() as folder:
             jar = os.path.join(folder, "scrcpy-server.jar")
@@ -996,11 +1068,10 @@ def check_server_hash() -> None:
             adb = FakeAdb()
             client = ScrcpyClient(adb, server_jar=jar)  # type: ignore[arg-type]
 
-            def fake_bad(url, path):
-                with open(path, "wb") as fh:
-                    fh.write(bad)
+            def fake_bad(url, timeout=60):
+                return BytesIO(bad)
 
-            scrcpy_mod.urllib.request.urlretrieve = fake_bad
+            scrcpy_mod.urllib.request.urlopen = fake_bad
             try:
                 client._ensure_server()
             except RuntimeError as exc:
@@ -1013,16 +1084,15 @@ def check_server_hash() -> None:
             # Cache đã bị xoá; lần này tải đúng hash → push.
             scrcpy_mod.SERVER_SHA256 = hashlib.sha256(good).hexdigest()
 
-            def fake_good(url, path):
-                with open(path, "wb") as fh:
-                    fh.write(good)
+            def fake_good(url, timeout=60):
+                return BytesIO(good)
 
-            scrcpy_mod.urllib.request.urlretrieve = fake_good
+            scrcpy_mod.urllib.request.urlopen = fake_good
             client._ensure_server()
             assert adb.pushed == [(jar, scrcpy_mod.DEVICE_SERVER_PATH)], adb.pushed
     finally:
         scrcpy_mod.SERVER_SHA256 = original_hash
-        scrcpy_mod.urllib.request.urlretrieve = original_download
+        scrcpy_mod.urllib.request.urlopen = original_download
     print("✓ scrcpy-server kiểm SHA-256 trước khi push (sai → không push)")
 
 
@@ -1056,12 +1126,14 @@ def main() -> int:
     check_ncc()
     check_ncc_no_wraparound()
     check_vision_prepare()
-    check_detect_balls_saturation()
+    check_template_cache()
     check_size_aware_jitter()
     check_cli_defaults()
     check_stream_watchdog()
     check_ui_dump_worker()
     check_storyblast_gate()
+    check_focus_case_insensitive()
+    check_flickjoy_passive_ad()
     check_storyblast_auto_chain()
     check_speed_setting()
     check_popup_dwell()

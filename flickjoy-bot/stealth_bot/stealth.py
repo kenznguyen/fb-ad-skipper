@@ -42,7 +42,6 @@ class StealthPolicy:
 
     last_action_at: Dict[str, float] = field(default_factory=dict)
     action_count: int = 0
-    session_started: float = field(default_factory=time.monotonic)
     last_note_success: bool = True
 
     def jitter(self, x: float, y: float, w: int = 0, h: int = 0) -> tuple[int, int]:
@@ -84,7 +83,6 @@ class StealthPolicy:
         if self.action_count >= self.config.max_actions_session:
             time.sleep(self.config.session_rest_ms / 1000.0)
             self.action_count = 0
-            self.session_started = time.monotonic()
 
         if not self.last_note_success:
             time.sleep(self.config.backoff_after_fail_ms / 1000.0)

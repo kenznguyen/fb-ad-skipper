@@ -1,17 +1,15 @@
 """Nhận diện ảnh bằng NumPy + Pillow (không cần cv2 trên Android/Python 3.14).
 
-API giữ nguyên để strategies.py không đổi: match(), detect_close_heuristic(),
-detect_balls(). Ảnh trả về/se đưa vào đều là BGR numpy uint8,
-khớp định dạng khung hình ffmpeg rawvideo bgr24.
+API dùng bởi strategies.py: match(), detect_close_heuristic(). Ảnh trả về/se
+đưa vào đều là BGR numpy uint8, khớp định dạng khung hình ffmpeg rawvideo bgr24.
 """
 
 from __future__ import annotations
 
 import os
 import re
-from collections import deque
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw
@@ -27,10 +25,6 @@ class Detection:
     w: int
     h: int
     confidence: float
-
-    @property
-    def center(self) -> tuple[int, int]:
-        return self.x, self.y
 
 
 def _gray(image: Array) -> Array:
@@ -67,25 +61,34 @@ def _ncc(
     frame_integral: Optional[Array] = None,
     frame_sq_integral: Optional[Array] = None,
     fft_shape: Optional[Tuple[int, int]] = None,
+    template_integral: Optional[Array] = None,
+    template_sq_integral: Optional[Array] = None,
+    template_fft: Optional[Array] = None,
 ) -> Array:
     """Normalized cross-correlation cho mọi vị trí template nằm trong frame.
 
-    FFT/integral của frame được truyền vào từ Vision.match() để dùng lại cho
-    mọi template/scale trong cùng một frame (giảm đáng kể CPU).
+    FFT/integral của frame và template được truyền vào từ Vision.match() để
+    dùng lại qua các tick; template không đổi trong suốt phiên chạy.
     """
     h, w = template.shape
     fh, fw = frame.shape
     if h > fh or w > fw:
         return np.zeros((1, 1), dtype=np.float32)
 
+    if fft_shape is None:
+        fft_shape = (fh + h - 1, fw + w - 1)
+
     fi = frame_integral if frame_integral is not None else _integral(frame)
-    ti = _integral(template)
+    ti = template_integral if template_integral is not None else _integral(template)
     sum_i = _window_sums(fi, h, w)
     sq = frame_sq_integral if frame_sq_integral is not None else _integral(frame * frame)
     sum_i2 = _window_sums(sq, h, w)
 
     sum_t = float(ti[-1, -1])
-    sum_t2 = float(_integral(template * template)[-1, -1])
+    if template_sq_integral is not None:
+        sum_t2 = float(template_sq_integral[-1, -1])
+    else:
+        sum_t2 = float(_integral(template * template)[-1, -1])
     count = float(h * w)
     mean_t = sum_t / count
     var_t = sum_t2 - sum_t * sum_t / count
@@ -94,14 +97,12 @@ def _ncc(
 
     # Tương quan chéo bằng FFT. Kích thước FFT phải >= fh+h-1, fw+w-1 nếu
     # không kết quả bị quấn vòng (wrap-around) và confidence có thể vượt 1.
-    if fft_shape is None:
-        fft_shape = (fh + h - 1, fw + w - 1)
     if frame_fft is None:
         frame_fft = np.fft.rfft2(frame, s=fft_shape)
-    # frame_fft được tính cho template lớn nhất; template nhỏ hơn phải đệm
-    # lên cùng fft_shape mới nhân được với nhau.
+    if template_fft is None:
+        template_fft = np.fft.rfft2(template, s=fft_shape)
     corr = np.fft.irfft2(
-        frame_fft * np.conj(np.fft.rfft2(template, s=fft_shape)),
+        frame_fft * np.conj(template_fft),
         s=fft_shape,
     )[: fh - h + 1, : fw - w + 1].astype(np.float64)
 
@@ -111,63 +112,6 @@ def _ncc(
     result = np.divide(numerator, denom, out=np.zeros_like(numerator), where=denom > 1e-6)
     # NCC đúng luôn nằm trong [-1, 1]; clamp để chặn sai số FFT/integral.
     return np.clip(result, -1.0, 1.0).astype(np.float32)
-
-
-def _erode(mask: Array) -> Array:
-    out = mask.copy()
-    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        shifted = np.roll(mask, (dy, dx), axis=(0, 1))
-        if dy > 0:
-            shifted[:dy, :] = False
-        elif dy < 0:
-            shifted[dy:, :] = False
-        if dx > 0:
-            shifted[:, :dx] = False
-        elif dx < 0:
-            shifted[:, dx:] = False
-        out &= shifted
-    return out
-
-
-def _dilate(mask: Array) -> Array:
-    out = mask.copy()
-    for dy, dx in ((1, 0), (-1, 0), (0, 1), (0, -1)):
-        shifted = np.roll(mask, (dy, dx), axis=(0, 1))
-        if dy > 0:
-            shifted[:dy, :] = False
-        elif dy < 0:
-            shifted[dy:, :] = False
-        if dx > 0:
-            shifted[:, :dx] = False
-        elif dx < 0:
-            shifted[:, dx:] = False
-        out |= shifted
-    return out
-
-
-def _components(mask: Array) -> Iterable[Tuple[int, int, int, int, int]]:
-    """Trả về (min_x, min_y, max_x, max_y, area) cho mỗi vùng connected."""
-    h, w = mask.shape
-    visited = np.zeros_like(mask, dtype=bool)
-    ys, xs = np.nonzero(mask)
-    for start_y, start_x in zip(ys.tolist(), xs.tolist()):
-        if visited[start_y, start_x]:
-            continue
-        queue: deque[tuple[int, int]] = deque([(start_y, start_x)])
-        visited[start_y, start_x] = True
-        min_x = max_x = start_x
-        min_y = max_y = start_y
-        area = 0
-        while queue:
-            y, x = queue.popleft()
-            area += 1
-            min_x, max_x = min(min_x, x), max(max_x, x)
-            min_y, max_y = min(min_y, y), max(max_y, y)
-            for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
-                if 0 <= ny < h and 0 <= nx < w and mask[ny, nx] and not visited[ny, nx]:
-                    visited[ny, nx] = True
-                    queue.append((ny, nx))
-        yield min_x, min_y, max_x, max_y, area
 
 
 class _PreparedFrame:
@@ -201,7 +145,9 @@ def _synthetic_close() -> Array:
 
 
 class Vision:
-    SCALES = (0.7, 0.85, 1.0, 1.15, 1.3)
+    # Template được cắt từ chính frame scrcpy (cùng --max-size) nên khớp 1.0.
+    # Đổi --max-size thì phải cắt lại template; scale khác không cứu được.
+    SCALES = (1.0,)
 
     def __init__(self, templates_dir: str, threshold: float = 0.82, debug: bool = False):
         self.templates_dir = templates_dir
@@ -209,10 +155,14 @@ class Vision:
         self.debug = debug
         self.templates: Dict[str, List[Array]] = {}
         self._prepared: Optional[_PreparedFrame] = None
+        # gray/integral/FFT của template không đổi suốt phiên chạy; cache theo
+        # (template, scale, fft_shape) để không tính lại mỗi tick.
+        self._template_cache: Dict[tuple, tuple[Array, Array, Array, Array]] = {}
         self.load_templates()
 
     def load_templates(self) -> None:
         self.templates.clear()
+        self._template_cache.clear()
         if os.path.isdir(self.templates_dir):
             for name in sorted(os.listdir(self.templates_dir)):
                 if not name.lower().endswith((".png", ".jpg", ".jpeg")):
@@ -278,13 +228,27 @@ class Vision:
                 sw, sh = int(tw * scale), int(th * scale)
                 if sw < 8 or sh < 8 or sw > fw or sh > fh:
                     continue
-                resized = np.asarray(
-                    Image.fromarray(template.astype(np.uint8)).resize((sw, sh), Image.Resampling.BILINEAR),
-                    dtype=np.float32,
-                )
+                key = (id(template_bgr), scale, fft_shape)
+                cached = self._template_cache.get(key)
+                if cached is None:
+                    resized = np.asarray(
+                        Image.fromarray(template.astype(np.uint8)).resize(
+                            (sw, sh), Image.Resampling.BILINEAR
+                        ),
+                        dtype=np.float32,
+                    )
+                    ti = _integral(resized)
+                    tsq = _integral(resized * resized)
+                    tfft = np.fft.rfft2(resized, s=fft_shape)
+                    cached = (resized, ti, tsq, tfft)
+                    self._template_cache[key] = cached
+                resized, ti, tsq, tfft = cached
                 scores = _ncc(
                     gray, resized, frame_fft, prepared.integral,
                     prepared.sq_integral, fft_shape=fft_shape,
+                    template_integral=ti,
+                    template_sq_integral=tsq,
+                    template_fft=tfft,
                 )
                 flat = int(np.argmax(scores))
                 max_val = float(scores.flat[flat])
@@ -320,50 +284,6 @@ class Vision:
             if (d.x < w * 0.18 or d.x > w * 0.82) and d.y < h * 0.35
         ]
 
-    def detect_balls(self, frame: Array) -> List[tuple[int, int]]:
-        """Banh màu vàng kim / xanh ngọc (theo logic game gốc)."""
-        b, g, r = (
-            frame[..., 0].astype(np.int16),
-            frame[..., 1].astype(np.int16),
-            frame[..., 2].astype(np.int16),
-        )
-        mx = np.maximum(np.maximum(r, g), b)
-        mn = np.minimum(np.minimum(r, g), b)
-        diff = np.maximum(mx - mn, 1)
-        # int16 * 255 tràn khi diff > 128 (32767/255) → sat âm, mất banh sáng.
-        sat = (diff.astype(np.int32) * 255) // np.maximum(mx.astype(np.int32), 1)
-
-        hue = np.zeros(frame.shape[:2], dtype=np.int16)
-        is_r = mx == r
-        is_g = mx == g
-        hue[is_r] = ((60 * (g[is_r] - b[is_r])) // diff[is_r]) % 360
-        hue[is_g] = (60 * (b[is_g] - r[is_g])) // diff[is_g] + 120
-        not_rg = ~(is_r | is_g)
-        hue[not_rg] = (60 * (r[not_rg] - g[not_rg])) // diff[not_rg] + 240
-
-        gold = (hue >= 18) & (hue <= 38) & (sat >= 110) & (mx >= 140)
-        teal = (hue >= 75) & (hue <= 105) & (sat >= 90) & (mx >= 100)
-        mask = gold | teal
-        for _ in range(2):
-            mask = _erode(mask)
-        for _ in range(2):
-            mask = _dilate(mask)
-
-        centers: List[tuple[int, int]] = []
-        for min_x, min_y, max_x, max_y, area in _components(mask):
-            if area < 180 or area > 12_000:
-                continue
-            bw, bh = max_x - min_x + 1, max_y - min_y + 1
-            if bw < 12 or bh < 12:
-                continue
-            fill = area / float(bw * bh)
-            if fill < 0.55 or fill > 1.15:
-                continue
-            aspect = bw / max(1, bh)
-            if not (0.6 <= aspect <= 1.6):
-                continue
-            centers.append(((min_x + max_x) // 2, (min_y + max_y) // 2))
-        return centers
 
 def imwrite(path: str, frame: Array) -> None:
     """Thay cv2.imwrite(): frame BGR -> file ảnh."""

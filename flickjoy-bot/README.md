@@ -61,7 +61,7 @@ Bot đọc ảnh trong `--templates`. Nếu không truyền, mặc định theo 
 | `less.png` | nút `Nhận ít hơn` |
 | `claim.png` | nút `Nhận` / nhận thưởng ngày |
 
-Cắt vùng nút từ `frame.png` ở trên, lưu vào thư mục template tương ứng. Có thể có nhiều ảnh cho cùng một loại (`close_1.png`, `close_2.png`, `close_03.png` đều gom vào nhóm `close`). StoryBlast dùng chung nhịp `claim`/`close`/no-fill; nếu app có popup nhân đôi thì thêm `double*.png`/`less*.png` vào `templates/storyblast/` để bật rule tương tự FlickJoy. Ngoài template, bot còn có heuristic tìm nút X tròn ở góc màn hình.
+Cắt vùng nút từ `frame.png` ở trên, lưu vào thư mục template tương ứng. Cắt từ frame của **cùng `--max-size`** (mặc định 960); đổi `--max-size` thì phải cắt lại. Có thể có nhiều ảnh cho cùng một loại (`close_1.png`, `close_2.png`, `close_03.png` đều gom vào nhóm `close`). StoryBlast dùng chung nhịp `claim`/`close`/no-fill; nếu app có popup nhân đôi thì thêm `double*.png`/`less*.png` vào `templates/storyblast/` để bật rule tương tự FlickJoy. Ngoài template, bot còn có heuristic tìm nút X tròn ở góc màn hình.
 
 ### StoryBlast: auto-chain trên tab Clip nhanh
 
@@ -72,7 +72,7 @@ Mặc định `StoryBlastStrategy` **không bấm Piggy Bank** và **không bấ
 3. Chờ QC như thường. Popup biến mất trước khi bấm thì reset; cooldown `--chain-cooldown` mặc định 90s giữa 2 lần nhận.
 4. QC hiện `you have been rewarded` thì bấm ngay nút skip/đóng do UI dump báo (xem đoạn trên), không chờ phát hết video; nếu bấm lần đầu chưa đóng thì bấm lại cùng tọa độ (tối đa 3 lần). Không chờ tự đóng.
 
-Lý do dùng UI dump: app hiện set `FLAG_SECURE` trên window nên scrcpy và `screencap` chỉ trả frame đen — nhận diện bằng màu/template không còn hoạt động. Đây không phải Accessibility Service; bot vẫn bấm qua control socket scrcpy. Tắt bằng `--no-auto-chain`; chỉnh `--chain-delay`, `--chain-cooldown`, `--chain-stage-timeout` (mặc định 60s — UI dump có thể mất 20–40s trên MIUI, bot bỏ qua dump cũ hơn ngưỡng này). Để thu thập XML trước/sau `skip_after_reward`, `playable_cta`, `store_back`, `close_after_store`, thêm `--capture-xml-dir <dir>`; chạy sạch nên dọn `am force-stop com.story.blast.video.play` + `am start` trước run, **không force-stop host**.
+Lý do dùng UI dump: app hiện set `FLAG_SECURE` trên window nên scrcpy và `screencap` chỉ trả frame đen — nhận diện bằng màu/template không còn hoạt động. Đây không phải Accessibility Service; bot vẫn bấm qua control socket scrcpy. Tắt bằng `--no-auto-chain`; chỉnh `--chain-delay`, `--chain-cooldown`, `--chain-stage-timeout` (mặc định 60s — UI dump có thể mất 20–40s trên MIUI, bot bỏ qua dump cũ hơn ngưỡng này). Để thu thập XML, thêm `--capture-xml-dir <dir>`: mỗi UI dump của worker được lưu thành `stream_*.xml`, không chạy thêm `uiautomator dump` trong vòng chính. Chạy sạch nên dọn `am force-stop com.story.blast.video.play` + `am start` trước run, **không force-stop host**.
 
 ## Phân loại quảng cáo theo nhà cung cấp
 
@@ -87,6 +87,10 @@ Lý do dùng UI dump: app hiện set `FLAG_SECURE` trên window nên scrcpy và 
 | unknown | khác | Mặc định an toàn: chỉ bấm nút rõ ràng sau thưởng, không heuristic/CTA đặc thù |
 
 Nút close `>`/X không nhãn ở góc phải được fallback sau `you have been rewarded`, nhưng countdown `...s left to be rewarded` vẫn không kích hoạt.
+
+### FlickJoy (com.popreels.dramas)
+
+Quan sát trên máy thật (Redmi M2012K10C, Android 13): QC thưởng fullscreen do **AppLovin** phục vụ (`AppLovinFullscreenActivity`); popup thưởng là `CongratulationActivity` (không phải `TaskGZActivity`); Pangle có `TTFullWebActivity` (web/endcard, `back()`), `TTRewardVideoActivity` (video thưởng, chờ), `TTFullScreenExpressVideoActivity` (fullscreen express, chờ); InMobi có `InMobiAdActivity`; app-open Pangle là `TTAppOpenAdActivity` (`back()`); CTA mở store là `com.xiaomi.market` (không phải CH Play). Trong lúc các activity này foreground, bot **không** tính `reward_wait` là no-fill, nhưng vẫn thử bấm nút đóng bằng template/heuristic."
 
 ## Cơ chế Stealth (độc lập với nhận diện)
 
