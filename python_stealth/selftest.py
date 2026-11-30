@@ -170,16 +170,17 @@ def check_storyblast_auto_chain() -> None:
     assert story.decide(None, fg) is None, "chưa hết cooldown mà bấm lại"
     assert story.decide(None, "ai.antigem/.MainActivity") is None
 
-    # Trên frame scrcpy thật 960x2132, bounds device phải được scale lại.
+    # Trên frame scrcpy thật 432x960 (max_size=960, cạnh dài 2400), bounds
+    # device phải được scale lại đúng tỷ lệ 0.4.
     real = StoryBlastStrategy(  # type: ignore[arg-type]
         EmptyVision(), chain_delay=0.0
     )
     real.ui_state = {"timer_popup": False, "gift_claim": (583, 1502, 230, 47)}
-    frame = np.zeros((2132, 960, 3), dtype=np.uint8)
+    frame = np.zeros((960, 432, 3), dtype=np.uint8)
     real.decide(frame, fg)
     scaled = real.decide(frame, fg)
-    assert scaled is not None and (scaled.x, scaled.y) == (518, 1334), scaled
-    assert (scaled.w, scaled.h) == (204, 41), scaled
+    assert scaled is not None and (scaled.x, scaled.y) == (233, 600), scaled
+    assert (scaled.w, scaled.h) == (92, 18), scaled
     print("✓ StoryBlast auto-chain: Hộp quà → Nhận thưởng, scale device → frame scrcpy")
 
 
@@ -393,8 +394,8 @@ def check_display_size_parse() -> None:
 
 
 def check_scaled_size() -> None:
-    assert _scaled_size(1080, 2400, 480) == (480, 1066)
-    assert _scaled_size(1080, 2400, 960) == (960, 2132)
+    assert _scaled_size(1080, 2400, 480) == (216, 480)
+    assert _scaled_size(1080, 2400, 960) == (432, 960)
     print("✓ scaled size chẵn, khớp ffmpeg rawvideo")
 
 

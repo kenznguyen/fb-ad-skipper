@@ -44,7 +44,9 @@ PRESSURE_ONE = 0xFFFF
 
 
 def _scaled_size(width: int, height: int, max_size: int) -> tuple[int, int]:
-    scale = min(1.0, max_size / max(1, width))
+    # scrcpy giới hạn cạnh DÀI, không phải chiều ngang. Server encode theo kích
+    # thước này; nếu client ghi screen size khác, server bỏ qua mọi touch event.
+    scale = min(1.0, max_size / max(1, width, height))
     w, h = int(width * scale), int(height * scale)
     w -= w % 2
     h -= h % 2
