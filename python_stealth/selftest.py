@@ -221,8 +221,11 @@ def check_storyblast_chain_tab_gate() -> None:
 
 def check_storyblast_skip_flow() -> None:
     class ClosingVision:
+        def __init__(self):
+            self.active = True
+
         def match(self, frame, kind):
-            if kind == "close":
+            if kind == "close" and self.active:
                 return [Detection("close", 420, 80, 40, 40, 0.9)]
             return []
 
@@ -234,13 +237,17 @@ def check_storyblast_skip_flow() -> None:
         claim_cooldown=999.0,
         skip_after=0.0,
         store_back_delay=2.0,
+        auto_chain=False,
     )
     ad = "com.story.blast.video.play/com.applovin.adview.AppLovinFullscreenActivity"
     store = "com.android.vending/com.google.android.finsky.activities.MainActivity"
+    feed = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
+    story.ad_started_at = time.monotonic()
 
     skip = story.decide(None, ad)
     assert skip is not None and skip.reason == "passive_skip", skip
     assert skip.x < 100 and skip.y < 150, (skip.x, skip.y)
+    assert skip.stealth_kind == "flow", skip
 
     # Mintegral playable có m-playable-close nhưng không bấm được: chỉ chờ tự đóng.
     story_mb = StoryBlastStrategy(
@@ -255,10 +262,19 @@ def check_storyblast_skip_flow() -> None:
     story._store_at = time.monotonic() - 3.0
     back = story.decide(None, store)
     assert back is not None and back.kind == "back", back
+    assert back.stealth_kind == "flow", back
+    assert "ad" not in story.last_action_at, "back() không được mark nhịp ad 35s"
 
     story.last_action_at["ad"] = time.monotonic() - 4.0
     close = story.decide(None, ad)
     assert close is not None and close.reason == "close_after_store", close
+    assert close.stealth_kind == "ad", close
+
+    # Về feed sau QC: không restart dù ad_started_at đã cũ, và không giữ heuristic.
+    story.vision.active = False
+    story.ad_started_at = time.monotonic() - 130.0
+    assert story.decide(None, feed) is None
+    assert story.ad_started_at == 0.0, story.ad_started_at
     print("✓ StoryBlast skip 2/2 → CH Play → back → nút đóng hiện ra")
 
 
@@ -309,8 +325,46 @@ def check_no_fill_no_restart() -> None:
     print("✓ no-fill reset ad_started_at, không restart ngay sau khi hết reward_wait")
 
 
+def check_ad_heuristic_scope() -> None:
+    class HeuristicVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return [Detection("close", 420, 80, 40, 40, 0.9)]
+
+    fg = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
+    ad = "com.story.blast.video.play/com.applovin.adview.AppLovinFullscreenActivity"
+    store = "com.android.vending/com.google.android.finsky.activities.MainActivity"
+    frame = np.zeros((1066, 480, 3), dtype=np.uint8)
+
+    # Heuristic X trên feed phải bị bỏ qua dù ad_context_until còn sót lại.
+    story = StoryBlastStrategy(  # type: ignore[arg-type]
+        HeuristicVision(), auto_chain=False, claim_cooldown=999.0
+    )
+    story.ad_context_until = time.monotonic() + 30.0
+    assert story.decide(frame, fg) is None
+    assert story.ad_context_until == 0.0
+
+    # Cùng heuristic đó chỉ được dùng trong nhánh quay lại ad sau CH Play.
+    story2 = StoryBlastStrategy(  # type: ignore[arg-type]
+        HeuristicVision(), auto_chain=False, claim_cooldown=999.0,
+        store_back_delay=2.0,
+    )
+    story2.decide(frame, store)
+    story2._store_at = time.monotonic() - 3.0
+    assert story2.decide(frame, store) is not None  # back()
+    story2.last_action_at["ad"] = time.monotonic() - 4.0
+    close = story2.decide(frame, ad)
+    assert close is not None and close.reason == "close_after_store", close
+    print("✓ heuristic X chỉ bật trong QC, không bắn trên feed")
+
+
 def check_flow_stealth() -> None:
-    policy = StealthPolicy(StealthConfig())
+    config = StealthConfig()
+    assert (config.flow_min_ms, config.flow_max_ms) == (300, 800)
+    policy = StealthPolicy(config)
+    assert policy._range_for("flow") == (300, 800)
     low, high = policy._range_for("flow")
     assert low <= 1_000 and high <= 1_000, (low, high)
     ad_low, ad_high = policy._range_for("ad")
@@ -345,6 +399,7 @@ def main() -> int:
     check_storyblast_skip_flow()
     check_no_fill_circuit_breaker()
     check_no_fill_no_restart()
+    check_ad_heuristic_scope()
     check_flow_stealth()
     check_display_size_parse()
     check_scaled_size()

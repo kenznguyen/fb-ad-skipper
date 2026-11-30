@@ -28,6 +28,7 @@ class BaseStrategy:
         self.vision = vision
         self.debug = debug
         self.last_action_at: dict[str, float] = {}
+        self._last_say_at: dict[str, float] = {}
         self.ad_context_until = 0.0
 
     def _ready(self, key: str, seconds: float) -> bool:
@@ -39,6 +40,14 @@ class BaseStrategy:
     def _say(self, message: str) -> None:
         if self.debug:
             print(f"[strategy] {message}")
+
+    def _say_once(self, key: str, message: str, interval: float = 10.0) -> None:
+        """Log lý do từ chối nhiều frame liên tiếp chỉ 1 lần/interval."""
+        now = time.monotonic()
+        if now - self._last_say_at.get(key, 0.0) < interval:
+            return
+        self._last_say_at[key] = now
+        self._say(message)
 
     def decide(self, frame, foreground: str = "") -> Optional[Action]:  # pragma: no cover
         raise NotImplementedError
@@ -102,8 +111,8 @@ class FlickJoyStrategy(BaseStrategy):
         # coi việc quay lại màn hình app là QC đã kết thúc.
         self.passive_ad_activity_keys = passive_ad_activity_keys
         self._in_passive_ad = False
-        # StoryBlast bật auto-chain thì tự bấm claim theo tọa độ/state machine;
-        # không để base strategy bấm lại lần nữa khi có template claim.
+        # StoryBlast bật auto-chain thì tự bấm claim theo state machine; không
+        # để base strategy bấm lại lần nữa dù có template claim trong thư mục.
         self.claim_enabled = True
 
     def _reset_pending(self) -> None:
@@ -276,8 +285,9 @@ class FlickJoyStrategy(BaseStrategy):
 class StoryBlastStrategy(FlickJoyStrategy):
     """StoryBlast (`com.story.blast.video.play`): dùng chung nhịp QC/no-fill.
 
-    Khác FlickJoy: không ép activity popup cụ thể, nên template `claim`/`reward`
-    (và `double`/`less` nếu có) được xử lý trên mọi màn hình của package.
+    Khác FlickJoy: không ép activity popup cụ thể. Auto-chain bấm Piggy Bank →
+    Nhận thưởng bằng màu tại tọa độ neo; base strategy vẫn xử lý template
+    `double`/`less`/`close` nếu có trong templates/storyblast/.
     """
 
     PACKAGE = "com.story.blast.video.play"
@@ -321,7 +331,8 @@ class StoryBlastStrategy(FlickJoyStrategy):
     SKIP_AFTER = 75.0  # thời điểm dự kiến hết countdown trang 2/2
 
     # Auto-chain trên tab Clip nhanh: tọa độ device 1080x2400 đã validate.
-    # Template (nếu có) được ưu tiên; không có thì dùng tỷ lệ cố định này.
+    # Dùng tỷ lệ cố định này + màu tại điểm neo (không dùng template NCC vì
+    # vùng crop là màu phẳng, NCC cho confidence 1.0 ở cả vùng đen).
     PIGGY_X_RATIO = 970 / 1080
     PIGGY_Y_RATIO = 547 / 2400
     CLAIM_X_RATIO = 583 / 1080
@@ -394,9 +405,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
     def _auto_chain(self, frame, foreground: str, now: float) -> Optional[Action]:
         """Tab Clip nhanh → Piggy Bank → popup 'Phần thưởng!' → Nhận thưởng.
 
-        Chỉ chạm Screen khi package StoryBlast có focus. Template piggy/claim
-        được ưu tiên nếu có; không có thì bấm theo tọa độ đã validate trên
-        1080x2400, scale sang frame scrcpy. Không dùng Accessibility Service.
+        Chỉ chạm Screen khi package StoryBlast có focus VÀ màu tại điểm neo
+        khớp. Tọa độ device 1080x2400 được scale sang frame scrcpy. Không dùng
+        Accessibility Service.
         """
         if not self.auto_chain:
             return None
@@ -421,7 +432,10 @@ class StoryBlastStrategy(FlickJoyStrategy):
                     frame, self.CLAIM_ANCHOR_BGR,
                     self.CLAIM_X_RATIO, self.CLAIM_Y_RATIO,
                 ):
-                    self._say("bỏ qua claim auto: popup 'Phần thưởng!' sai vị trí")
+                    self._say_once(
+                        "claim_wrong_anchor",
+                        "bỏ qua claim auto: popup 'Phần thưởng!' sai vị trí",
+                    )
                     return None
                 x, y = int(w * self.CLAIM_X_RATIO), int(h * self.CLAIM_Y_RATIO)
                 self._chain_stage = 0
@@ -437,8 +451,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
         if not self._anchor_ok(
             frame, self.PIGGY_ANCHOR_BGR, self.PIGGY_X_RATIO, self.PIGGY_Y_RATIO
         ):
-            self._say(
-                "bỏ qua auto-chain: Piggy Bank sai vị trí (không phải tab Clip nhanh)"
+            self._say_once(
+                "piggy_wrong_anchor",
+                "bỏ qua auto-chain: Piggy Bank sai vị trí (không phải tab Clip nhanh)",
             )
             return None
         x, y = int(w * self.PIGGY_X_RATIO), int(h * self.PIGGY_Y_RATIO)
@@ -466,7 +481,8 @@ class StoryBlastStrategy(FlickJoyStrategy):
             if now - self._store_at >= self.store_back_delay and self._ready(
                 "flow", 3.0
             ):
-                # Không mark "ad": mark đó sẽ chặn close_after_store 35s ở policy.
+                # Chỉ mark "flow" để chính back() này không tự chặn lần sau.
+                # Đừng mark "ad": stealth_kind="flow" đã tách nhịp khỏi 35s của close.
                 self._mark("flow")
                 return Action("back", reason="store_back", stealth_kind="flow")
             return None
@@ -523,10 +539,10 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._passive_started_at = 0.0
         self._skip_retries = 0
         base_action = super().decide(frame, foreground)
-        if base_action is None:
-            # Base có thể vừa mở ad_context khi thấy close; trên feed StoryBlast
-            # đó là nhận nhầm, nên đóng lại trước khi auto-chain chạy.
-            self.ad_context_until = 0.0
+        # Base có thể vừa mở ad_context khi thấy close; trên feed StoryBlast đó
+        # là nhận nhầm. Đóng lại dù base có action hay không (auto-chain không
+        # bao giờ được kế thừa cửa sổ heuristic của QC).
+        self.ad_context_until = 0.0
         # Auto-chain chỉ chạy khi base không có action ưu tiên (close/no-fill).
         return base_action or self._auto_chain(frame, foreground, now)
 
