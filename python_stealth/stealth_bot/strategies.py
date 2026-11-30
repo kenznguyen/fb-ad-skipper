@@ -300,9 +300,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
     # Tỷ lệ tính theo frame scrcpy (480x1066), tương đương ~(81,180)/1080x2400.
     SKIP_X_RATIO = 0.075
     SKIP_Y_RATIO = 0.075
-    # Mintegral playable (m-playable-skip) đặt nút skip ở góc phải trên.
-    ALT_SKIP_X_RATIO = 0.922
-    ALT_SKIP_Y_RATIO = 0.065
+    # Chỉ AppLovin có luồng skip → CH Play → back → close đã validate được.
+    # Mintegral playable có m-playable-close nhưng clickable=false và tap
+    # không có tác dụng, nên các mạng khác chỉ chờ QC tự đóng.
     APPLOVIN_SKIP_KEYS = (
         "AppLovinFullscreenActivity",
         "AppLovinFullscreenImmersiveActivity",
@@ -321,8 +321,6 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self.skip_after = kwargs.pop("skip_after", self.SKIP_AFTER)
         self.skip_x_ratio = kwargs.pop("skip_x_ratio", self.SKIP_X_RATIO)
         self.skip_y_ratio = kwargs.pop("skip_y_ratio", self.SKIP_Y_RATIO)
-        self.alt_skip_x_ratio = kwargs.pop("alt_skip_x_ratio", self.ALT_SKIP_X_RATIO)
-        self.alt_skip_y_ratio = kwargs.pop("alt_skip_y_ratio", self.ALT_SKIP_Y_RATIO)
         self.store_back_delay = kwargs.pop("store_back_delay", 5.0)
         self.skip_retry_interval = kwargs.pop("skip_retry_interval", 10.0)
         self.max_skip_retries = kwargs.pop("max_skip_retries", 3)
@@ -380,22 +378,18 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 self._passive_started_at = now
                 self._skip_retries = 0
 
+            is_applovin = any(key in foreground for key in self.APPLOVIN_SKIP_KEYS)
             if (
-                now - self._passive_started_at >= self.skip_after
+                is_applovin
+                and now - self._passive_started_at >= self.skip_after
                 and self._skip_retries < self.max_skip_retries
                 and self._ready("passive_skip", self.skip_retry_interval)
             ):
                 self._mark("passive_skip")
                 self._skip_retries += 1
                 h, w = frame.shape[:2] if frame is not None else (1066, 480)
-                is_applovin = any(
-                    key in foreground for key in self.APPLOVIN_SKIP_KEYS
-                )
-                ratio_x = self.skip_x_ratio if is_applovin else self.alt_skip_x_ratio
-                ratio_y = self.skip_y_ratio if is_applovin else self.alt_skip_y_ratio
-                x, y = int(w * ratio_x), int(h * ratio_y)
-                corner = "trái" if is_applovin else "phải"
-                self._say(f"QC → skip góc {corner} ({x},{y})")
+                x, y = int(w * self.skip_x_ratio), int(h * self.skip_y_ratio)
+                self._say(f"AppLovin → skip góc trái ({x},{y})")
                 return Action(
                     "tap", x, y, "ad", "passive_skip", 40, 40
                 )
