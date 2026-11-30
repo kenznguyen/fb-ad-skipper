@@ -103,7 +103,7 @@ def check_cli_defaults() -> None:
     assert args.no_auto_chain is False, args.no_auto_chain
     assert args.chain_delay == 3.0, args.chain_delay
     assert args.chain_cooldown == 90.0, args.chain_cooldown
-    assert args.chain_stage_timeout == 15.0, args.chain_stage_timeout
+    assert args.chain_stage_timeout == 60.0, args.chain_stage_timeout
     assert args.templates is None, args.templates
     assert PACKAGES["storyblast"] == "com.story.blast.video.play", PACKAGES
     assert TARGET_TEMPLATES["storyblast"] == "templates/storyblast", TARGET_TEMPLATES
@@ -211,7 +211,16 @@ def check_storyblast_chain_tab_gate() -> None:
     assert hidden_tab.decide(None, fg) is not None
     # Popup đồng hồ 'Thưởng Đặc Biệt' phải bị loại dù có nút nhận cùng màn hình.
     assert make(timer_popup=True).decide(None, fg) is None
-    print("✓ StoryBlast gate: nhận popup Hộp quà dù tab bar bị ẩn, bỏ popup đồng hồ")
+    # UI dump chậm (20s) không được reset stage; dump quá cũ (>60s) thì bỏ qua.
+    slow = make(at=time.monotonic() - 5)
+    slow._chain_stage = 1
+    slow._chain_at = time.monotonic() - 20
+    assert slow.decide(None, fg) is not None
+    stale = make(at=time.monotonic() - 120)
+    stale._chain_stage = 1
+    stale._chain_at = time.monotonic() - 20
+    assert stale.decide(None, fg) is None
+    print("✓ StoryBlast gate: nhận popup Hộp quà, bỏ popup đồng hồ và dump quá cũ")
 
 
 def check_storyblast_skip_flow() -> None:

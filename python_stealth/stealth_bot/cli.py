@@ -114,15 +114,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--chain-delay", type=float, default=3.0,
-        help="StoryBlast: delay giữa Piggy Bank và Nhận thưởng (giây, mặc định: 3)",
+        help="StoryBlast: delay từ lúc thấy Hộp quà đến lúc bấm Nhận thưởng (giây, mặc định: 3)",
     )
     parser.add_argument(
         "--chain-cooldown", type=float, default=90.0,
         help="StoryBlast: nghỉ tối thiểu giữa 2 chu trình tự nhận (giây, mặc định: 90)",
     )
     parser.add_argument(
-        "--chain-stage-timeout", type=float, default=15.0,
-        help="StoryBlast: bỏ qua stage nếu popup không xuất hiện sau N giây",
+        "--chain-stage-timeout", type=float, default=60.0,
+        help="StoryBlast: bỏ qua UI dump cũ hơn N giây (mặc định: 60)",
     )
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
@@ -243,6 +243,7 @@ def main(argv=None) -> int:
                             timeout=20,
                         )
                         strategy.ui_state = storyblast_ui_state(xml)
+                        strategy.ui_state["at"] = time.monotonic()
                     except Exception:
                         strategy.ui_state = {}
                 next_fg_check = time.monotonic() + 1.0

@@ -68,7 +68,7 @@ Mặc định `StoryBlastStrategy` **không bấm Piggy Bank**: nút đó mở p
 2. Lấy bounds thật của nút `Nhận thưởng` (trên thiết bị quan sát được `[469,1479][697,1526]`, center `(583,1502)`), scale từ tọa độ device 1080×2400 sang tọa độ frame scrcpy, đợi `--chain-delay` (mặc định 3s) rồi bấm qua scrcpy control.
 3. Chờ QC như thường. Popup biến mất trước khi bấm thì reset; cooldown `--chain-cooldown` mặc định 90s giữa 2 lần nhận.
 
-Lý do dùng UI dump: app hiện set `FLAG_SECURE` trên window nên scrcpy và `screencap` chỉ trả frame đen — nhận diện bằng màu/template không còn hoạt động. Đây không phải Accessibility Service; bot vẫn bấm qua control socket scrcpy. Tắt bằng `--no-auto-chain`; chỉnh `--chain-delay`, `--chain-cooldown`, `--chain-stage-timeout` (mặc định 15s).
+Lý do dùng UI dump: app hiện set `FLAG_SECURE` trên window nên scrcpy và `screencap` chỉ trả frame đen — nhận diện bằng màu/template không còn hoạt động. Đây không phải Accessibility Service; bot vẫn bấm qua control socket scrcpy. Tắt bằng `--no-auto-chain`; chỉnh `--chain-delay`, `--chain-cooldown`, `--chain-stage-timeout` (mặc định 60s — UI dump có thể mất 20–40s trên MIUI, bot bỏ qua dump cũ hơn ngưỡng này).
 
 ## Cơ chế Stealth (độc lập với nhận diện)
 

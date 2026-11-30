@@ -335,7 +335,8 @@ class StoryBlastStrategy(FlickJoyStrategy):
     # bounds từ uiautomator là tọa độ device; scrcpy tap nhận tọa độ frame.
     UI_W = 1080
     UI_H = 2400
-    CHAIN_STAGE_TIMEOUT = 15.0
+    # Dump UI có thể mất 20-40s trên MIUI khi có sampler chạy song song.
+    CHAIN_STAGE_TIMEOUT = 60.0
 
     def __init__(self, vision: Vision, debug: bool = False, **kwargs):
         kwargs.setdefault("package", self.PACKAGE)
@@ -400,33 +401,36 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # popup 'Phần thưởng!' là gate đủ tin cậy; clip_tab_ok chỉ để tham khảo.
         claim = state.get("gift_claim")
         if not claim:
+            self._chain_stage = 0
             return None
 
-        if self._chain_stage == 1:
-            if now - self._chain_at > self.chain_stage_timeout:
-                self._chain_stage = 0
-            elif now - self._chain_at < self.chain_delay:
-                return None
-            else:
-                h, w = frame.shape[:2] if frame is not None else (1066, 480)
-                dx, dy, dw, dh = claim
-                # scrcpy.tap() nhận tọa độ frame, không phải tọa độ device.
-                x = int(w * dx / self.UI_W)
-                y = int(h * dy / self.UI_H)
-                bw = max(6, int(w * dw / self.UI_W))
-                bh = max(6, int(h * dh / self.UI_H))
-                self._chain_stage = 0
-                self._mark("claim")
-                self.pending_reward_at = now
-                self.ad_started_at = now
-                self._chain_until = now + self.chain_cooldown
-                self._say("Hộp quà → Nhận thưởng (auto)")
-                return Action("tap", x, y, "claim", "gift_claim", bw, bh)
+        if self._chain_stage == 0:
+            # Lần đầu thấy popup: chỉ ghi nhận, chờ chain_delay cho nhịp người.
+            # Không reset theo số lần poll: uiautomator dump có thể mất 20-40s.
+            self._chain_stage = 1
+            self._chain_at = now
+            return None
+        if now - self._chain_at < self.chain_delay:
+            return None
+        # Dump quá cũ thì bỏ qua, không bấm vào popup đã đóng từ lâu.
+        if now - float(state.get("at", now)) > self.chain_stage_timeout:
+            self._chain_stage = 0
+            return None
 
-        # Lần đầu thấy popup: chỉ ghi nhận, chờ chain_delay cho nhịp người.
-        self._chain_stage = 1
-        self._chain_at = now
-        return None
+        h, w = frame.shape[:2] if frame is not None else (1066, 480)
+        dx, dy, dw, dh = claim
+        # scrcpy.tap() nhận tọa độ frame, không phải tọa độ device.
+        x = int(w * dx / self.UI_W)
+        y = int(h * dy / self.UI_H)
+        bw = max(6, int(w * dw / self.UI_W))
+        bh = max(6, int(h * dh / self.UI_H))
+        self._chain_stage = 0
+        self._mark("claim")
+        self.pending_reward_at = now
+        self.ad_started_at = now
+        self._chain_until = now + self.chain_cooldown
+        self._say("Hộp quà → Nhận thưởng (auto)")
+        return Action("tap", x, y, "claim", "gift_claim", bw, bh)
 
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
         now = time.monotonic()
