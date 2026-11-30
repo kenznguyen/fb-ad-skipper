@@ -166,10 +166,21 @@ def check_storyblast_auto_chain() -> None:
     assert story.decide(None, fg) is None, "lần đầu thấy popup chỉ ghi nhận"
     claim = story.decide(None, fg)
     assert claim is not None and claim.reason == "gift_claim", claim
-    assert (claim.x, claim.y, claim.w, claim.h) == (583, 1502, 230, 47), claim
+    assert (claim.x, claim.y, claim.w, claim.h) == (259, 667, 102, 20), claim
     assert story.decide(None, fg) is None, "chưa hết cooldown mà bấm lại"
     assert story.decide(None, "ai.antigem/.MainActivity") is None
-    print("✓ StoryBlast auto-chain: popup Hộp quà → Nhận thưởng (không bấm Piggy Bank)")
+
+    # Trên frame scrcpy thật 960x2132, bounds device phải được scale lại.
+    real = StoryBlastStrategy(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=0.0
+    )
+    real.ui_state = {"timer_popup": False, "gift_claim": (583, 1502, 230, 47)}
+    frame = np.zeros((2132, 960, 3), dtype=np.uint8)
+    real.decide(frame, fg)
+    scaled = real.decide(frame, fg)
+    assert scaled is not None and (scaled.x, scaled.y) == (518, 1334), scaled
+    assert (scaled.w, scaled.h) == (204, 41), scaled
+    print("✓ StoryBlast auto-chain: Hộp quà → Nhận thưởng, scale device → frame scrcpy")
 
 
 def check_storyblast_chain_tab_gate() -> None:

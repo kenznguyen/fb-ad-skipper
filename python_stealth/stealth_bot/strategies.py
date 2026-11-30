@@ -332,8 +332,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
     # nút 'Nhận thưởng' có bounds ~[468,1479][698,1526], center (583,1502).
     # KHÔNG bấm Piggy Bank: nó mở popup 'Thưởng Đặc Biệt' có đồng hồ ~14h,
     # không phải popup thưởng cần lấy.
-    CLAIM_X_RATIO = 583 / 1080
-    CLAIM_Y_RATIO = 1502 / 2400
+    # bounds từ uiautomator là tọa độ device; scrcpy tap nhận tọa độ frame.
+    UI_W = 1080
+    UI_H = 2400
     CHAIN_STAGE_TIMEOUT = 15.0
 
     def __init__(self, vision: Vision, debug: bool = False, **kwargs):
@@ -374,8 +375,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
         """Popup Hộp quà 'Phần thưởng!' → bấm 'Nhận thưởng'.
 
         Không bấm Piggy Bank (popup đó là 'Thưởng Đặc Biệt' có đồng hồ ~14h).
-        Chỉ bấm khi CLI xác nhận đang ở tab Clip nhanh và thấy nút Nhận thưởng
-        trong popup Hộp quà. Không dùng Accessibility Service.
+        Chỉ bấm khi CLI thấy package focus + nút Nhận thưởng trong popup Hộp quà.
+        bounds UI (device) được scale sang tọa độ frame scrcpy. Không dùng
+        Accessibility Service.
         """
         if not self.auto_chain:
             return None
@@ -406,7 +408,13 @@ class StoryBlastStrategy(FlickJoyStrategy):
             elif now - self._chain_at < self.chain_delay:
                 return None
             else:
-                x, y, bw, bh = claim
+                h, w = frame.shape[:2] if frame is not None else (1066, 480)
+                dx, dy, dw, dh = claim
+                # scrcpy.tap() nhận tọa độ frame, không phải tọa độ device.
+                x = int(w * dx / self.UI_W)
+                y = int(h * dy / self.UI_H)
+                bw = max(6, int(w * dw / self.UI_W))
+                bh = max(6, int(h * dh / self.UI_H))
                 self._chain_stage = 0
                 self._mark("claim")
                 self.pending_reward_at = now
