@@ -451,6 +451,38 @@ def check_store_back_limit() -> None:
     print("✓ CH Play: tối đa 3 lần back, không spam khi store không thoát")
 
 
+def check_store_back_ui_close() -> None:
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    story = StoryBlastStrategy(
+        EmptyVision(),  # type: ignore[arg-type]
+        claim_cooldown=999.0,
+        auto_chain=False,
+    )
+    ad = "com.story.blast.video.play/com.mbridge.msdk.reward.player.MBRewardVideoActivity"
+    story.ad_started_at = time.monotonic()
+    story._store_seen = True
+    story.ui_state = {"ad_skip": (1017, 159, 69, 69), "at": time.monotonic()}
+    story.last_action_at["ad"] = time.monotonic() - 4.0
+    frame = np.zeros((960, 432, 3), dtype=np.uint8)  # frame scrcpy thật
+    close = story.decide(frame, ad)
+    assert close is not None and close.reason == "close_after_store", close
+    assert close.kind == "tap" and close.stealth_kind == "ad", close
+    assert (close.x, close.y) == (406, 63), close
+
+    # Dump cũ hơn ngưỡng thì không bấm vào nút đóng đã biến mất.
+    story._store_seen = True
+    story.ui_state = {"ad_skip": (1017, 159, 69, 69), "at": time.monotonic() - 120}
+    story.last_action_at["ad"] = time.monotonic() - 4.0
+    assert story.decide(None, ad) is None
+    print("✓ QC sau back: bấm closeButton từ UI dump dù frame đen")
+
+
 def check_ad_heuristic_scope() -> None:
     class HeuristicVision:
         def match(self, frame, kind):
@@ -545,6 +577,7 @@ def main() -> int:
     check_storyblast_skip_flow()
     check_reward_skip()
     check_store_back_limit()
+    check_store_back_ui_close()
     check_no_fill_circuit_breaker()
     check_no_fill_no_restart()
     check_ad_heuristic_scope()

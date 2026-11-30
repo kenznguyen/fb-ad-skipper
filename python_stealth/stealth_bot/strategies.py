@@ -442,6 +442,24 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._say("Hộp quà → Nhận thưởng (auto)")
         return Action("tap", x, y, "claim", "gift_claim", bw, bh)
 
+    def _ui_close(self, frame, now: float) -> Optional[Detection]:
+        """Nút đóng QC từ UI dump (frame scrcpy đen do FLAG_SECURE)."""
+        state = self.ui_state or {}
+        bounds = state.get("ad_skip")
+        if not bounds or now - float(state.get("at", now)) > self.chain_stage_timeout:
+            return None
+        h, w = frame.shape[:2] if frame is not None else (1066, 480)
+        dx, dy, dw, dh = bounds
+        # bounds UI là tọa độ device; Detection nhận tâm + kích thước trên frame.
+        return Detection(
+            "close",
+            int(w * dx / self.UI_W),
+            int(h * dy / self.UI_H),
+            max(6, int(w * dw / self.UI_W)),
+            max(6, int(h * dh / self.UI_H)),
+            0.95,
+        )
+
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
         now = time.monotonic()
         in_ad = bool(foreground) and any(
@@ -488,6 +506,11 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 closes = list(self.vision.match(frame, "close"))
                 if frame is not None:
                     closes += self.vision.detect_close_heuristic(frame)
+                # Sau CH Play, nút đóng chỉ có trong UI dump (frame đen): dùng
+                # bounds từ dump, scale device → frame như các tap khác.
+                ui_close = self._ui_close(frame, now)
+                if ui_close is not None:
+                    closes.append(ui_close)
                 if closes and self._ready("ad", 3.0):
                     close = max(closes, key=lambda d: d.confidence)
                     self._mark("ad")
