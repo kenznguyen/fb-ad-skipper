@@ -64,7 +64,7 @@ Cắt vùng nút từ `frame.png` ở trên, lưu vào thư mục template tươ
 
 Mặc định `StoryBlastStrategy` **không bấm Piggy Bank**: nút đó mở popup `Thưởng Đặc Biệt` có đồng hồ ~14 giờ, không phải popup thưởng. Bot chỉ bấm khi popup **Hộp quà `Phần thưởng!`** xuất hiện:
 
-1. CLI đọc UI dump (`uiautomator dump`) mỗi giây để xác nhận đang ở tab `Clip nhanh` và popup `Phần thưởng!` đang hiện. Popup `Thưởng Đặc Biệt` (có đồng hồ) bị loại hoàn toàn.
+1. CLI đọc UI dump (`uiautomator dump`) mỗi giây để nhận diện popup `Phần thưởng!`. Khi popup mở, UI hierarchy ẩn tab bar nên không đọc được trạng thái `Clip nhanh`; gate dùng package focus + chính popup này thay vì tab bar. Popup `Thưởng Đặc Biệt` (có đồng hồ) bị loại hoàn toàn.
 2. Lấy bounds thật của nút `Nhận thưởng` (trên thiết bị quan sát được `[469,1479][697,1526]`, center `(583,1502)`), đợi `--chain-delay` (mặc định 3s) rồi bấm qua scrcpy control.
 3. Chờ QC như thường. Popup biến mất trước khi bấm thì reset; cooldown `--chain-cooldown` mặc định 90s giữa 2 lần nhận.
 

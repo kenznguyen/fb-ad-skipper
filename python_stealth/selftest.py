@@ -193,10 +193,13 @@ def check_storyblast_chain_tab_gate() -> None:
         return story
 
     assert make(gift_claim=None).decide(None, fg) is None
-    assert make(clip_tab_ok=False).decide(None, fg) is None
+    # Tab bar bị ẩn khi popup mở → vẫn phải bấm nếu package focus + đúng popup.
+    hidden_tab = make(clip_tab_ok=False)
+    assert hidden_tab.decide(None, fg) is None
+    assert hidden_tab.decide(None, fg) is not None
     # Popup đồng hồ 'Thưởng Đặc Biệt' phải bị loại dù có nút nhận cùng màn hình.
     assert make(timer_popup=True).decide(None, fg) is None
-    print("✓ StoryBlast gate: chỉ nhận khi đúng tab Clip nhanh + popup Hộp quà")
+    print("✓ StoryBlast gate: nhận popup Hộp quà dù tab bar bị ẩn, bỏ popup đồng hồ")
 
 
 def check_storyblast_skip_flow() -> None:

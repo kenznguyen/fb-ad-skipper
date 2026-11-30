@@ -393,8 +393,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 "timer_popup", "bỏ qua 'Thưởng Đặc Biệt' (đồng hồ), chỉ lấy Hộp quà"
             )
             return None
-        if not state.get("clip_tab_ok"):
-            return None
+        # Khi popup Hộp quà mở, UI hierarchy ẩn luôn tab bar → không thể đọc
+        # selected của 'Clip nhanh' tại cùng thời điểm. Package focus + đúng
+        # popup 'Phần thưởng!' là gate đủ tin cậy; clip_tab_ok chỉ để tham khảo.
         claim = state.get("gift_claim")
         if not claim:
             return None
