@@ -544,18 +544,17 @@ def check_reward_skip() -> None:
     assert action is not None and action.reason == "skip_after_reward", action
     assert (action.x, action.y, action.w, action.h) == (406, 63, 27, 27), action
 
-    # Text thưởng biến mất ở dump sau vẫn bấm (latch), nhưng tối đa 3 lần.
-    story.ui_state["ad_rewarded"] = False
-    story.ui_state["at"] = time.monotonic()
-    assert story.decide(frame, fg) is not None
-    assert story.decide(frame, fg) is not None
+    # Sau close lần 1: node close biến mất, CTA giữa playable (Install) được
+    # bấm tối đa 2 lần để sang CH Play. Không spam close góc phải vô hạn.
+    story.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
+    cta1 = story.decide(frame, fg)
+    assert cta1 is not None and cta1.reason == "playable_cta", cta1
+    cta2 = story.decide(frame, fg)
+    assert cta2 is not None and cta2.reason == "playable_cta", cta2
     assert story.decide(frame, fg) is None
-    story.note_result(action, False)  # tap hỏng → trả lại 1 lần thử
-    story.ui_state["at"] = time.monotonic()
-    assert story.decide(frame, fg) is not None
 
-    # Mintegral: sau lần bấm đầu, node close biến mất khỏi dump nhưng vẫn cần
-    # bấm lần 2 cùng tọa độ đã latch.
+    # Vẫn ở QC sau khi bấm CTA: chỉ close lại sau khi đã đi qua CH Play →
+    # back (xem check_mintegral_double_close).
     lost = NoGap(  # type: ignore[arg-type]
         EmptyVision(), chain_delay=0.0, max_skip_retries=3
     )
@@ -564,9 +563,7 @@ def check_reward_skip() -> None:
     first = lost.decide(frame, fg)
     assert first is not None and (first.x, first.y) == (406, 63), first
     lost.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
-    second = lost.decide(frame, fg)
-    assert second is not None and (second.x, second.y) == (406, 63), second
-    assert second.reason == "skip_after_reward", second
+    assert lost.decide(frame, fg).reason == "playable_cta"
 
     # Dump quá cũ thì không bấm vào nút đã biến mất.
     stale = NoGap(  # type: ignore[arg-type]
@@ -576,7 +573,7 @@ def check_reward_skip() -> None:
     stale.ui_state = {"ad_rewarded": False, "ad_skip": skip,
                       "at": time.monotonic() - 120}
     assert stale.decide(frame, fg) is None
-    print("✓ QC sau thưởng: tự bấm skip/đóng (scale frame), latch, cap 3 lần")
+    print("✓ QC sau thưởng: bấm skip/đóng 1 lần, CTA playable tối đa 2 lần")
 
 
 def check_mintegral_double_close() -> None:

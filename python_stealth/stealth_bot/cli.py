@@ -58,6 +58,12 @@ def _is_close_corner(box: tuple[int, int, int, int]) -> bool:
     )
 
 
+# CTA giữa playable (Install / Tải về) sau lần close góc phải đầu tiên.
+CTA_TEXT_KEYS = (
+    "install", "download", "tải về", "cài đặt",
+)
+
+
 REWARD_TEXT_KEYS = (
     "you have been rewarded", "you are rewarded",
     "nhận thưởng thành công", "đã nhận thưởng",
@@ -94,6 +100,7 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
         "speed_settings": None,
         "speed_menu_open": False,
         "speed_3x": None,
+        "ad_cta": None,
     }
     # Dump có thể là của app host nếu nó giành focus lúc uiautomator chạy.
     # Không đọc text/bounds của màn hình khác (dễ tạo tap nhầm trong QC).
@@ -109,6 +116,7 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
     claim_node = None
     speed_label_node = None
     speed_texts: list[tuple[str, ET.Element]] = []
+    cta_candidates: list[tuple[int, int, int, int]] = []
     skip_candidates: list[tuple[int, tuple[int, int, int, int]]] = []
     corner_candidates: list[tuple[int, int, int, int]] = []
     for node in root.iter("node"):
@@ -136,6 +144,14 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
         if any(key in label for key in REWARD_TEXT_KEYS):
             state["ad_rewarded"] = True
         box = _bounds_box(node.get("bounds", ""))
+        if (
+            box
+            and "tốc độ" not in label
+            and any(key in label for key in CTA_TEXT_KEYS)
+            and box[0] > 200
+            and box[1] > 300
+        ):
+            cta_candidates.append(box)
         # Chỉ nhận nút ở góc phải trên. Nút "Skip" giữa playable là CTA mở
         # CH Play, bấm vào đây sẽ lặp vô hạn store → back → skip.
         if box and _is_close_corner(box) and any(key in label for key in SKIP_LABEL_KEYS):
@@ -174,6 +190,9 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
 
     if gift and claim_node is not None:
         state["gift_claim"] = _bounds_box(claim_node.get("bounds", ""))
+    if cta_candidates:
+        cta_candidates.sort(key=lambda b: -(b[2] * b[3]))
+        state["ad_cta"] = cta_candidates[0]
     if skip_candidates:
         # Nút clickable (closeButton) được ưu tiên hơnTextView trong webview.
         skip_candidates.sort(key=lambda item: item[0])

@@ -60,6 +60,8 @@ class BaseStrategy:
                 self._reward_skip_retries = max(0, self._reward_skip_retries - 1)
             if isinstance(self, StoryBlastStrategy) and action.reason == "close_after_store":
                 self._store_close_retries = max(0, self._store_close_retries - 1)
+            if isinstance(self, StoryBlastStrategy) and action.reason == "playable_cta":
+                self._cta_retries = max(0, self._cta_retries - 1)
             self._say(f"thất bại: {action.reason}")
 
 
@@ -326,6 +328,14 @@ class StoryBlastStrategy(FlickJoyStrategy):
     # AppLovin có thêm luồng skip góc trái ở trang 2/2 → CH Play → back → close.
     # Các mạng khác không có luồng đó, nhưng SAU thưởng đều phải bấm nút
     # skip/đóng do UI dump báo (closeButton / m-playable-skip) — QC không tự đóng.
+    # Nút close `>`/X góc phải trên không phải lúc nào cũng có text/clickable
+    # trong dump (webview); sau thưởng fallback vào vùng góc phải đã quan sát.
+    CLOSE_CORNER_FALLBACK = (1005, 159, 69, 69)
+    # Sau lần close góc phải đầu, Mintegral hiện CTA giữa playable (Install)
+    # đẩy sang CH Play. Dump thường không lấy được text CTA → fallback tọa độ
+    # device đã quan sát (center ~[540,1200]).
+    CTA_FALLBACK_BOX = (540, 1200, 400, 300)
+    MAX_PLAYABLE_CTA_TAPS = 2
     APPLOVIN_SKIP_KEYS = (
         "AppLovinFullscreenActivity",
         "AppLovinFullscreenImmersiveActivity",
@@ -381,6 +391,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # lại cùng tọa độ nếu dump sau không còn thấy node đó.
         self._reward_skip_box: Optional[tuple[int, int, int, int]] = None
         self._store_close_retries = 0
+        self._cta_retries = 0
         # Tốc độ phát 3.0x: video kết thúc → popup thưởng tự mở, không cần
         # bấm vào hình hộp quà trên feed.
         self._speed_at = 0.0
@@ -490,6 +501,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._reward_skip_retries = 0
         self._reward_skip_box = None
         self._store_close_retries = 0
+        self._cta_retries = 0
         self._say("Hộp quà → Nhận thưởng (auto)")
         return Action("tap", x, y, "claim", "gift_claim", bw, bh)
 
@@ -529,6 +541,12 @@ class StoryBlastStrategy(FlickJoyStrategy):
             and now - self._reward_seen_at <= self.chain_stage_timeout
         ):
             return self._reward_skip_box
+        # Đã thấy thưởng nhưng dump (tươi) không thấy node: vẫn bấm vùng góc
+        # phải (nút `>` không nhãn / không clickable trong hierarchy).
+        at = state.get("at")
+        dump_fresh = at is None or now - float(at) <= self.chain_stage_timeout
+        if self._reward_seen_at and now - self._reward_seen_at <= self.chain_stage_timeout and dump_fresh:
+            return self.CLOSE_CORNER_FALLBACK
         return None
 
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
@@ -627,20 +645,32 @@ class StoryBlastStrategy(FlickJoyStrategy):
             if (
                 self._reward_seen_at
                 and bounds
-                and self._reward_skip_retries < self.max_skip_retries
+                and self._reward_skip_retries == 0
                 and self._ready("flow", 3.0)
             ):
                 self._mark("flow")
                 self._reward_skip_retries += 1
-                h, w = frame.shape[:2] if frame is not None else (1066, 480)
-                dx, dy, dw, dh = bounds
-                # bounds UI là tọa độ device; scrcpy.tap nhận tọa độ frame.
-                x = int(w * dx / self.UI_W)
-                y = int(h * dy / self.UI_H)
-                bw = max(6, int(w * dw / self.UI_W))
-                bh = max(6, int(h * dh / self.UI_H))
+                x, y, bw, bh = self._scaled_box(frame, bounds)
                 self._say(f"QC đã thưởng → bấm skip/đóng ({x},{y})")
                 return Action("tap", x, y, "flow", "skip_after_reward", bw, bh)
+
+            # Mintegral: close góc phải lần 1 xong thì CTA giữa playable hiện
+            # ra để sang CH Play. Chỉ bấm CTA này SAU thưởng và có giới hạn,
+            # không bấm lặp như v11. Về lại QC (store → back) sẽ bấm close lần 2
+            # bằng bounds đã latch ở nhánh _store_seen phía trên.
+            if (
+                self._reward_seen_at
+                and self._reward_skip_retries >= 1
+                and not self._store_seen
+                and self._cta_retries < self.MAX_PLAYABLE_CTA_TAPS
+                and self._ready("flow", 3.0)
+            ):
+                self._mark("flow")
+                self._cta_retries += 1
+                cta_box = state.get("ad_cta") or self.CTA_FALLBACK_BOX
+                x, y, bw, bh = self._scaled_box(frame, cta_box)
+                self._say(f"CTA playable → CH Play ({x},{y})")
+                return Action("tap", x, y, "flow", "playable_cta", bw, bh)
 
             if not self._passive_started_at:
                 self._passive_started_at = now
@@ -677,6 +707,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._reward_skip_retries = 0
         self._reward_skip_box = None
         self._store_close_retries = 0
+        self._cta_retries = 0
         base_action = super().decide(frame, foreground)
         # Base có thể vừa mở ad_context khi thấy close; trên feed StoryBlast đó
         # là nhận nhầm. Đóng lại dù base có action hay không (auto-chain không
