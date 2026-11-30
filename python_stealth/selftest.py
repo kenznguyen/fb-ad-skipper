@@ -264,6 +264,12 @@ def check_popup_dwell() -> None:
     story._chain_due = time.monotonic() + 10.0
     assert story.decide(None, fg) is None, "vẫn đang dwell trên popup"
     assert "claim" not in story.last_action_at
+    # Dump trống/lỗi một nhịp trong lúc dwell không reset stage.
+    saved = story.ui_state
+    story.ui_state = {}
+    assert story.decide(None, fg) is None
+    assert story._chain_stage == 1, "không reset vì dump trống"
+    story.ui_state = saved
     # Dump cũ hơn ngưỡng trong lúc dwell → reset, không bấm vào popup cũ.
     story.ui_state["at"] = time.monotonic() - 120
     assert story.decide(None, fg) is None

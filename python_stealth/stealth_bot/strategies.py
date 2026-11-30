@@ -529,6 +529,15 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # popup 'Phần thưởng!' là gate đủ tin cậy; clip_tab_ok chỉ để tham khảo.
         claim = state.get("gift_claim")
         if not claim:
+            # Dump 1s có thể lỗi/trống hoặc popup render chậm. Khi đã đang dwell,
+            # không reset stage vì một frame không đọc được; chờ đến due hoặc
+            # timeout. Nếu popup thực sự đóng, lần dump kế không có claim sẽ
+            # reset sau khi timeout.
+            if (
+                self._chain_stage == 1
+                and now - self._chain_at < self.chain_stage_timeout
+            ):
+                return None
             # Chưa có popup: nếu tốc độ phát chưa phải 3.0x thì mở menu cài đặt
             # tốc độ rồi chọn 3.0x. Video hết sẽ tự bật popup nhận thưởng; bot
             # không cần bấm vào hình hộp quà trên feed.
