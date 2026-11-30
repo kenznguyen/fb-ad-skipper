@@ -42,7 +42,8 @@ UI_DUMP_COMMAND = (
 # chỉ có resource-id="m-playable-skip" (clickable=false nhưng tap vẫn chạy).
 SKIP_LABEL_KEYS = (
     "closebutton", "close_button", "mbridge_rl_playing_close", "mbridge_close",
-    "playable-skip", "playable_close", "skip", "đóng", "bỏ qua",
+    "playable-skip", "playable_close", "playable-close", "m-playable-close",
+    "skip", "đóng", "bỏ qua",
 )
 # Nút đóng không nhãn của QC: góc phải trên (device 1080x2400).
 CLOSE_CORNER_MIN_X = 900
