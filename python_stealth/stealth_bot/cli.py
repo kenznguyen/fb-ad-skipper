@@ -340,6 +340,7 @@ def main(argv=None) -> int:
     next_fg_check = 0.0
     last_xml = ""
     capture_count = 0
+    stream_count = 0
     capture_reasons = {"skip_after_reward", "playable_cta", "store_back", "close_after_store"}
     try:
         while True:
@@ -376,6 +377,23 @@ def main(argv=None) -> int:
                     try:
                         xml = adb.shell(UI_DUMP_COMMAND, timeout=30)
                         last_xml = xml
+                        if (
+                            args.capture_xml_dir
+                            and PACKAGES["storyblast"] in xml
+                        ):
+                            # Reuse chính dump của bot: không chạy collector
+                            # external song song (sẽ giành `uiautomator dump`
+                            # và sinh XML rỗng / no idle state).
+                            os.makedirs(args.capture_xml_dir, exist_ok=True)
+                            stream_count += 1
+                            with open(
+                                os.path.join(
+                                    args.capture_xml_dir,
+                                    f"stream_{stream_count:04d}_{int(time.time() * 1000)}.xml",
+                                ),
+                                "w", encoding="utf-8",
+                            ) as fh:
+                                fh.write(xml)
                         strategy.ui_state = storyblast_ui_state(
                             xml, PACKAGES["storyblast"]
                         )
