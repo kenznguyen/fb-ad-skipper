@@ -81,6 +81,7 @@ PASSIVE_AD_ACTIVITIES = (
     "InneractiveFullscreenAdActivity",
     "InMobiAdActivity",
     "sg.bigo.ads.api.AdActivity",
+    "com.google.android.gms.ads.AdActivity",
 )
 
 
@@ -184,6 +185,7 @@ class FlickJoyStrategy(BaseStrategy):
             "TTPlayableLandingPageActivity", "TTWebsiteActivity",
             "TTAppOpenAdActivity", "OceanEngine",
             "InMobiAdActivity",
+            "com.google.android.gms.ads.AdActivity",
         ),
         passive_ad_activity_keys: tuple[str, ...] = PASSIVE_AD_ACTIVITIES,
     ):
