@@ -503,9 +503,14 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 # Về lại trang quảng cáo: lúc này nút đóng mới hiện ra.
                 # Không mở ad_context_until ở đây: heuristic X chỉ được phép
                 # dùng trong nhánh này, không được mang sang feed sau khi đóng.
-                closes = list(self.vision.match(frame, "close"))
-                if frame is not None:
-                    closes += self.vision.detect_close_heuristic(frame)
+                # Heuristic X chỉ dành cho luồng trước thưởng của AppLovin;
+                # với playable Mintegral nó là CTA giữa màn hình, bấm vào lại
+                # mở CH Play → lặp vô hạn.
+                closes: list[Detection] = []
+                if any(key in foreground for key in self.APPLOVIN_SKIP_KEYS):
+                    closes = list(self.vision.match(frame, "close"))
+                    if frame is not None:
+                        closes += self.vision.detect_close_heuristic(frame)
                 # Sau CH Play, nút đóng chỉ có trong UI dump (frame đen): dùng
                 # bounds từ dump, scale device → frame như các tap khác.
                 ui_close = self._ui_close(frame, now)

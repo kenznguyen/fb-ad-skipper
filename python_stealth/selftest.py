@@ -386,6 +386,13 @@ def check_storyblast_ui_parser() -> None:
     )
     assert no_reward["ad_skip"] is None, no_reward
 
+    center_cta = storyblast_ui_state(
+        '<hierarchy><node text="you have been rewarded" bounds="[28,125][379,194]" />'
+        '<node text="Skip" clickable="true" bounds="[430,1100][650,1200]" /></hierarchy>',
+        PACKAGES["storyblast"],
+    )
+    assert center_cta["ad_skip"] is None, center_cta
+
     playable = storyblast_ui_state(
         '<hierarchy>'
         '<node content-desc="coppa私隐条例" clickable="true" bounds="[38,112][96,170]" />'
@@ -507,6 +514,21 @@ def check_store_back_ui_close() -> None:
     story.ui_state = {"ad_skip": (1017, 159, 69, 69), "at": time.monotonic() - 120}
     story.last_action_at["ad"] = time.monotonic() - 4.0
     assert story.decide(None, ad) is None
+
+    # Playable Mintegral không có nút đóng góc phải: heuristic X ở giữa frame
+    # là CTA mở CH Play, không được bấm (sẽ lặp store → back → CTA).
+    class HeuristicVision:
+        def match(self, image, kind):
+            return []
+
+        def detect_close_heuristic(self, image):
+            return [Detection("close", 420, 80, 40, 40, 0.9)]
+
+    story.vision = HeuristicVision()  # type: ignore[assignment]
+    story._store_seen = True
+    story.ui_state = {}
+    story.last_action_at["ad"] = time.monotonic() - 4.0
+    assert story.decide(frame, ad) is None
     print("✓ QC sau back: bấm closeButton từ UI dump dù frame đen")
 
 

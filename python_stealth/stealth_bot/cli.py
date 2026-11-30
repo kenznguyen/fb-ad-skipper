@@ -47,6 +47,17 @@ SKIP_LABEL_KEYS = (
 # Nút đóng không nhãn của QC: góc phải trên (device 1080x2400).
 CLOSE_CORNER_MIN_X = 900
 CLOSE_CORNER_MAX_Y = 260
+def _is_close_corner(box: tuple[int, int, int, int]) -> bool:
+    """Nút skip/đóng của QC nằm góc phải trên (device 1080x2400)."""
+    x, y, w, h = box
+    return (
+        x >= CLOSE_CORNER_MIN_X
+        and y <= CLOSE_CORNER_MAX_Y
+        and w >= 20
+        and h >= 20
+    )
+
+
 REWARD_TEXT_KEYS = (
     "you have been rewarded", "you are rewarded",
     "nhận thưởng thành công", "đã nhận thưởng",
@@ -109,7 +120,9 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
         if any(key in label for key in REWARD_TEXT_KEYS):
             state["ad_rewarded"] = True
         box = _bounds_box(node.get("bounds", ""))
-        if any(key in label for key in SKIP_LABEL_KEYS) and box:
+        # Chỉ nhận nút ở góc phải trên. Nút "Skip" giữa playable là CTA mở
+        # CH Play, bấm vào đây sẽ lặp vô hạn store → back → skip.
+        if box and _is_close_corner(box) and any(key in label for key in SKIP_LABEL_KEYS):
             priority = 0 if node.get("clickable") == "true" else 1
             skip_candidates.append((priority, box))
         # Một số creative Mintegral dùng ImageView clickable, không text/desc/id.
@@ -118,10 +131,7 @@ def storyblast_ui_state(xml: str, expected_package: str = "") -> dict:
             not skip_candidates
             and node.get("clickable") == "true"
             and box
-            and box[0] >= CLOSE_CORNER_MIN_X
-            and box[1] <= CLOSE_CORNER_MAX_Y
-            and box[2] >= 20
-            and box[3] >= 20
+            and _is_close_corner(box)
         ):
             corner_candidates.append(box)
 
