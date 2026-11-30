@@ -4,10 +4,11 @@
 *.iml
 local.properties
 build/
-app/build/
 captures/
 *.jks
 *.keystore
 __pycache__/
 *.pyc
-python_stealth/debug_*.png
+
+# Ảnh debug của bot Python (ghi mỗi lần bấm khi bật --debug)
+flickjoy-bot/debug_*.png

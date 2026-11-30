@@ -1,4 +1,4 @@
-name: Build APK
+name: Build bots
 
 on:
   push:
@@ -9,16 +9,17 @@ on:
   workflow_dispatch:
 
 jobs:
-  build:
-    name: Build Debug APK
+  orb-quest-bot:
+    name: Build Orb Quest APK
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: orb-quest-bot
 
     steps:
-      # 1. Checkout code
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Cài JDK 17
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
@@ -26,38 +27,36 @@ jobs:
           distribution: 'temurin'
           cache: gradle
 
-      # 3. Cấp quyền thực thi cho Gradle wrapper
       - name: Grant execute permission for gradlew
         run: chmod +x gradlew
 
-      # 4. Kiểm tra bot Python (không cần thiết bị)
-      - name: Self-test stealth bot
-        run: |
-          python3 -m pip install --quiet -r python_stealth/requirements.txt
-          python3 python_stealth/selftest.py
-
-      # 5. Build Debug APK
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
 
-      # 6. Upload APK lên GitHub Artifacts (tải về được)
-      - name: Upload Debug APK (game)
+      - name: Upload Debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: FruitBlastAdSkipper-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: OrbQuestAdSkipper-debug
+          path: orb-quest-bot/app/build/outputs/apk/debug/app-debug.apk
           retention-days: 30
 
-      - name: Upload Debug APK (FlickJoy)
-        uses: actions/upload-artifact@v4
-        with:
-          name: FlickJoyAdSkipper-debug
-          path: flickjoy/build/outputs/apk/debug/flickjoy-debug.apk
-          retention-days: 30
-
-      # 7. Hiển thị thông tin APK
       - name: APK Info
-        run: |
-          echo "✅ Build thành công!"
-          ls -lh app/build/outputs/apk/debug/
-          ls -lh flickjoy/build/outputs/apk/debug/
+        run: ls -lh app/build/outputs/apk/debug/
+
+  flickjoy-bot:
+    name: Self-test FlickJoy bot
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: flickjoy-bot
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      # Self-test không cần thiết bị hay adb
+      - name: Install dependencies
+        run: python3 -m pip install --quiet -r requirements.txt
+
+      - name: Run self-test
+        run: python3 selftest.py
