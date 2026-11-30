@@ -300,6 +300,13 @@ class StoryBlastStrategy(FlickJoyStrategy):
     # Tỷ lệ tính theo frame scrcpy (480x1066), tương đương ~(81,180)/1080x2400.
     SKIP_X_RATIO = 0.075
     SKIP_Y_RATIO = 0.075
+    # Mintegral playable (m-playable-skip) đặt nút skip ở góc phải trên.
+    ALT_SKIP_X_RATIO = 0.922
+    ALT_SKIP_Y_RATIO = 0.065
+    APPLOVIN_SKIP_KEYS = (
+        "AppLovinFullscreenActivity",
+        "AppLovinFullscreenImmersiveActivity",
+    )
     SKIP_AFTER = 75.0  # thời điểm dự kiến hết countdown trang 2/2
 
     def __init__(self, vision: Vision, debug: bool = False, **kwargs):
@@ -314,6 +321,8 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self.skip_after = kwargs.pop("skip_after", self.SKIP_AFTER)
         self.skip_x_ratio = kwargs.pop("skip_x_ratio", self.SKIP_X_RATIO)
         self.skip_y_ratio = kwargs.pop("skip_y_ratio", self.SKIP_Y_RATIO)
+        self.alt_skip_x_ratio = kwargs.pop("alt_skip_x_ratio", self.ALT_SKIP_X_RATIO)
+        self.alt_skip_y_ratio = kwargs.pop("alt_skip_y_ratio", self.ALT_SKIP_Y_RATIO)
         self.store_back_delay = kwargs.pop("store_back_delay", 5.0)
         self.skip_retry_interval = kwargs.pop("skip_retry_interval", 10.0)
         self.max_skip_retries = kwargs.pop("max_skip_retries", 3)
@@ -379,8 +388,14 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 self._mark("passive_skip")
                 self._skip_retries += 1
                 h, w = frame.shape[:2] if frame is not None else (1066, 480)
-                x, y = int(w * self.skip_x_ratio), int(h * self.skip_y_ratio)
-                self._say(f"QC → skip góc trái ({x},{y})")
+                is_applovin = any(
+                    key in foreground for key in self.APPLOVIN_SKIP_KEYS
+                )
+                ratio_x = self.skip_x_ratio if is_applovin else self.alt_skip_x_ratio
+                ratio_y = self.skip_y_ratio if is_applovin else self.alt_skip_y_ratio
+                x, y = int(w * ratio_x), int(h * ratio_y)
+                corner = "trái" if is_applovin else "phải"
+                self._say(f"QC → skip góc {corner} ({x},{y})")
                 return Action(
                     "tap", x, y, "ad", "passive_skip", 40, 40
                 )

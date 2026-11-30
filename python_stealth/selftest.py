@@ -161,6 +161,17 @@ def check_storyblast_skip_flow() -> None:
     assert skip is not None and skip.reason == "passive_skip", skip
     assert skip.x < 100 and skip.y < 150, (skip.x, skip.y)
 
+    # Mintegral playable có m-playable-skip ở góc phải trên, không phải góc trái.
+    story_mb = StoryBlastStrategy(
+        ClosingVision(),  # type: ignore[arg-type]
+        claim_cooldown=999.0,
+        skip_after=0.0,
+    )
+    mb_ad = "com.story.blast.video.play/com.mbridge.msdk.reward.player.MBRewardVideoActivity"
+    skip_mb = story_mb.decide(None, mb_ad)
+    assert skip_mb is not None and skip_mb.reason == "passive_skip", skip_mb
+    assert skip_mb.x > 400 and skip_mb.y < 150, (skip_mb.x, skip_mb.y)
+
     assert story.decide(None, store) is None  # chờ store kịp mở
     story._store_at = time.monotonic() - 3.0
     back = story.decide(None, store)
