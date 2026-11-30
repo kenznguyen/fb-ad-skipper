@@ -58,6 +58,8 @@ class BaseStrategy:
                 self.double_count = max(0, self.double_count - 1)
             if isinstance(self, StoryBlastStrategy) and action.reason == "skip_after_reward":
                 self._reward_skip_retries = max(0, self._reward_skip_retries - 1)
+            if isinstance(self, StoryBlastStrategy) and action.reason == "close_after_store":
+                self._store_close_retries = max(0, self._store_close_retries - 1)
             self._say(f"thất bại: {action.reason}")
 
 
@@ -339,6 +341,8 @@ class StoryBlastStrategy(FlickJoyStrategy):
     UI_H = 2400
     # Dump UI có thể mất 20-40s trên MIUI khi có sampler chạy song song.
     CHAIN_STAGE_TIMEOUT = 60.0
+    # Dwell giả người đặt ở popup Hộp quà, KHÔNG đặt trong video QC.
+    CHAIN_DELAY = 12.0
 
     def __init__(self, vision: Vision, debug: bool = False, **kwargs):
         kwargs.setdefault("package", self.PACKAGE)
@@ -357,7 +361,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self.skip_retry_interval = kwargs.pop("skip_retry_interval", 10.0)
         self.max_skip_retries = kwargs.pop("max_skip_retries", 3)
         self.auto_chain = kwargs.pop("auto_chain", True)
-        self.chain_delay = kwargs.pop("chain_delay", 3.0)
+        self.chain_delay = kwargs.pop("chain_delay", self.CHAIN_DELAY)
         self.chain_cooldown = kwargs.pop("chain_cooldown", 90.0)
         self.chain_stage_timeout = kwargs.pop(
             "chain_stage_timeout", self.CHAIN_STAGE_TIMEOUT
@@ -373,8 +377,13 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # Lưu cờ "đã thấy thưởng" vì text đó có thể biến mất trước lần dump sau.
         self._reward_seen_at = 0.0
         self._reward_skip_retries = 0
+        # Mintegral có creative cần bấm close 2 lần: nhớ bounds lần đầu và bấm
+        # lại cùng tọa độ nếu dump sau không còn thấy node đó.
+        self._reward_skip_box: Optional[tuple[int, int, int, int]] = None
+        self._store_close_retries = 0
         self._chain_stage = 0          # 0 = chờ popup Hộp quà, 1 = chờ bấm Nhận thưởng
         self._chain_at = 0.0
+        self._chain_due = 0.0
         self._chain_until = 0.0
         # Do app set FLAG_SECURE (scrcpy trả frame đen), CLI cấp trạng thái UI
         # qua uiautomator dump. Strategy chỉ đọc, không tự gọi Accessibility.
@@ -413,16 +422,18 @@ class StoryBlastStrategy(FlickJoyStrategy):
             return None
 
         if self._chain_stage == 0:
-            # Lần đầu thấy popup: chỉ ghi nhận, chờ chain_delay cho nhịp người.
-            # Không reset theo số lần poll: uiautomator dump có thể mất 20-40s.
+            # Nghỉ ngẫu nhiên NGAY TRÊN POPUP, trước khi bấm Nhận thưởng.
+            # Không dời khoảng chờ này vào video QC: sau thưởng phải đóng ngay.
             self._chain_stage = 1
             self._chain_at = now
+            self._chain_due = now + self.chain_delay * random.uniform(0.8, 1.2)
             return None
-        if now - self._chain_at < self.chain_delay:
-            return None
-        # Dump quá cũ thì bỏ qua, không bấm vào popup đã đóng từ lâu.
+        # Dump quá cũ thì bỏ qua, không bấm vào popup đã đóng từ lâu (kể cả
+        # đang trong lúc dwell — popup có thể đã biến mất).
         if now - float(state.get("at", now)) > self.chain_stage_timeout:
             self._chain_stage = 0
+            return None
+        if now < self._chain_due:
             return None
 
         h, w = frame.shape[:2] if frame is not None else (1066, 480)
@@ -439,18 +450,15 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._chain_until = now + self.chain_cooldown
         self._reward_seen_at = 0.0
         self._reward_skip_retries = 0
+        self._reward_skip_box = None
+        self._store_close_retries = 0
         self._say("Hộp quà → Nhận thưởng (auto)")
         return Action("tap", x, y, "claim", "gift_claim", bw, bh)
 
-    def _ui_close(self, frame, now: float) -> Optional[Detection]:
-        """Nút đóng QC từ UI dump (frame scrcpy đen do FLAG_SECURE)."""
-        state = self.ui_state or {}
-        bounds = state.get("ad_skip")
-        if not bounds or now - float(state.get("at", now)) > self.chain_stage_timeout:
-            return None
+    def _close_detection(self, frame, bounds: tuple[int, int, int, int]) -> Detection:
+        """bounds UI (device) → Detection trên frame scrcpy."""
         h, w = frame.shape[:2] if frame is not None else (1066, 480)
         dx, dy, dw, dh = bounds
-        # bounds UI là tọa độ device; Detection nhận tâm + kích thước trên frame.
         return Detection(
             "close",
             int(w * dx / self.UI_W),
@@ -460,8 +468,34 @@ class StoryBlastStrategy(FlickJoyStrategy):
             0.95,
         )
 
+    def _ui_close(self, frame, now: float) -> Optional[Detection]:
+        """Nút đóng QC từ dump tươi (frame scrcpy đen do FLAG_SECURE)."""
+        state = self.ui_state or {}
+        bounds = state.get("ad_skip")
+        if not bounds or now - float(state.get("at", now)) > self.chain_stage_timeout:
+            return None
+        return self._close_detection(frame, bounds)
+
+    def _reward_close_bounds(
+        self, state: dict, now: float
+    ) -> Optional[tuple[int, int, int, int]]:
+        """Bounds close sau thưởng: dump tươi trước, latch dự phòng sau."""
+        fresh = state.get("ad_skip")
+        if fresh and now - float(state.get("at", now)) <= self.chain_stage_timeout:
+            return fresh
+        # Mintegral có creative bấm close lần 1 xong node biến mất nhưng vẫn cần
+        # bấm lần 2 cùng chỗ — dùng bounds đã latch trong cùng lượt QC.
+        if (
+            self._reward_skip_box
+            and self._reward_seen_at
+            and now - self._reward_seen_at <= self.chain_stage_timeout
+        ):
+            return self._reward_skip_box
+        return None
+
     def decide(self, frame, foreground: str = "") -> Optional[Action]:
         now = time.monotonic()
+        state = self.ui_state or {}
         in_ad = bool(foreground) and any(
             key in foreground for key in self.passive_ad_activity_keys
         )
@@ -476,6 +510,10 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 self._store_seen = True
                 self._store_at = now
                 self._store_back_retries = 0
+                # Sau thưởng: giữ đếm close qua nhiều lần store → back → QC.
+                # Trước thưởng (AppLovin) mỗi lượt store là một chu trình mới.
+                if not self._reward_seen_at:
+                    self._store_close_retries = 0
                 self._say("skip → CH Play → chờ back()")
             if (
                 now - self._store_at >= self.store_back_delay
@@ -500,29 +538,38 @@ class StoryBlastStrategy(FlickJoyStrategy):
             self._chain_stage = 0
 
             if self._store_seen:
-                # Về lại trang quảng cáo: lúc này nút đóng mới hiện ra.
-                # Không mở ad_context_until ở đây: heuristic X chỉ được phép
-                # dùng trong nhánh này, không được mang sang feed sau khi đóng.
-                # Heuristic X chỉ dành cho luồng trước thưởng của AppLovin;
-                # với playable Mintegral nó là CTA giữa màn hình, bấm vào lại
-                # mở CH Play → lặp vô hạn.
+                # Về lại trang quảng cáo. Thời gian dwell đã đặt ở popup Hộp
+                # quà, nên đóng ngay ở đây bằng nhịp flow (không chờ 35s trong
+                # video). Không mở ad_context_until: heuristic X chỉ dùng ở
+                # nhánh AppLovin trước thưởng, không mang sang feed.
+                reward_flow = bool(self._reward_seen_at)
                 closes: list[Detection] = []
-                if any(key in foreground for key in self.APPLOVIN_SKIP_KEYS):
-                    closes = list(self.vision.match(frame, "close"))
-                    if frame is not None:
-                        closes += self.vision.detect_close_heuristic(frame)
-                # Sau CH Play, nút đóng chỉ có trong UI dump (frame đen): dùng
-                # bounds từ dump, scale device → frame như các tap khác.
-                ui_close = self._ui_close(frame, now)
-                if ui_close is not None:
-                    closes.append(ui_close)
-                if closes and self._ready("ad", 3.0):
+                if reward_flow:
+                    # Sau thưởng chỉ bấm nút góc phải từ dump/bounds đã latch.
+                    # Heuristic giữa playable là CTA mở CH Play → lặp vô hạn.
+                    bounds = self._reward_close_bounds(state, now)
+                    if bounds:
+                        closes.append(self._close_detection(frame, bounds))
+                else:
+                    if any(key in foreground for key in self.APPLOVIN_SKIP_KEYS):
+                        closes = list(self.vision.match(frame, "close"))
+                        if frame is not None:
+                            closes += self.vision.detect_close_heuristic(frame)
+                    ui_close = self._ui_close(frame, now)
+                    if ui_close is not None:
+                        closes.append(ui_close)
+                if (
+                    closes
+                    and self._store_close_retries < self.max_skip_retries
+                    and self._ready("flow", 3.0)
+                ):
                     close = max(closes, key=lambda d: d.confidence)
-                    self._mark("ad")
+                    self._mark("flow")
                     self._store_seen = False
+                    self._store_close_retries += 1
                     self._skip_retries = self.max_skip_retries
                     return Action(
-                        "tap", close.x, close.y, "ad", "close_after_store",
+                        "tap", close.x, close.y, "flow", "close_after_store",
                         close.w, close.h,
                     )
                 return None
@@ -530,21 +577,25 @@ class StoryBlastStrategy(FlickJoyStrategy):
             # QC không tự đóng: sau 'you have been rewarded' bấm nút skip/đóng
             # do CLI đọc từ UI dump. Text thưởng có thể biến mất ở dump sau,
             # nên latch lại cho tới khi QC thực sự rời đi.
-            state = self.ui_state or {}
             if state.get("ad_rewarded"):
                 self._reward_seen_at = now
+                fresh = state.get("ad_skip")
+                if fresh and now - float(state.get("at", now)) <= self.chain_stage_timeout:
+                    # Lưu bounds lần đầu: dump sau có thể mất node dù vẫn cần
+                    # bấm lại (Mintegral đôi khi cần 2 lần).
+                    self._reward_skip_box = fresh
                 self._say_once("reward_seen", "QC báo đã thưởng → tìm nút skip")
+            bounds = self._reward_close_bounds(state, now)
             if (
                 self._reward_seen_at
-                and state.get("ad_skip")
+                and bounds
                 and self._reward_skip_retries < self.max_skip_retries
-                and now - float(state.get("at", now)) <= self.chain_stage_timeout
                 and self._ready("flow", 3.0)
             ):
                 self._mark("flow")
                 self._reward_skip_retries += 1
                 h, w = frame.shape[:2] if frame is not None else (1066, 480)
-                dx, dy, dw, dh = state["ad_skip"]
+                dx, dy, dw, dh = bounds
                 # bounds UI là tọa độ device; scrcpy.tap nhận tọa độ frame.
                 x = int(w * dx / self.UI_W)
                 y = int(h * dy / self.UI_H)
@@ -586,6 +637,8 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._skip_retries = 0
         self._reward_seen_at = 0.0
         self._reward_skip_retries = 0
+        self._reward_skip_box = None
+        self._store_close_retries = 0
         base_action = super().decide(frame, foreground)
         # Base có thể vừa mở ad_context khi thấy close; trên feed StoryBlast đó
         # là nhận nhầm. Đóng lại dù base có action hay không (auto-chain không

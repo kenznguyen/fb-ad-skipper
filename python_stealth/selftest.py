@@ -113,7 +113,7 @@ def check_cli_defaults() -> None:
     assert args.reward_wait is None, args.reward_wait
     assert args.skip_after is None, args.skip_after
     assert args.no_auto_chain is False, args.no_auto_chain
-    assert args.chain_delay == 3.0, args.chain_delay
+    assert args.chain_delay == 12.0, args.chain_delay
     assert args.chain_cooldown == 90.0, args.chain_cooldown
     assert args.chain_stage_timeout == 60.0, args.chain_stage_timeout
     assert args.templates is None, args.templates
@@ -196,6 +196,43 @@ def check_storyblast_auto_chain() -> None:
     assert scaled is not None and (scaled.x, scaled.y) == (233, 600), scaled
     assert (scaled.w, scaled.h) == (92, 18), scaled
     print("✓ StoryBlast auto-chain: Hộp quà → Nhận thưởng, scale device → frame scrcpy")
+
+
+def check_popup_dwell() -> None:
+    """Dwell đặt trên popup Hộp quà, không dời vào video QC."""
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    fg = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
+    story = StoryBlastStrategy(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=10.0, chain_cooldown=999.0
+    )
+    story.ui_state = {
+        "clip_tab_ok": True, "timer_popup": False,
+        "gift_claim": (583, 1502, 230, 47), "at": time.monotonic(),
+    }
+    assert StoryBlastStrategy.CHAIN_DELAY == 12.0
+    assert story.decide(None, fg) is None, "lần đầu thấy popup chỉ ghi nhận"
+    story._chain_due = time.monotonic() + 10.0
+    assert story.decide(None, fg) is None, "vẫn đang dwell trên popup"
+    assert "claim" not in story.last_action_at
+    # Dump cũ hơn ngưỡng trong lúc dwell → reset, không bấm vào popup cũ.
+    story.ui_state["at"] = time.monotonic() - 120
+    assert story.decide(None, fg) is None
+    assert story._chain_stage == 0
+
+    story.ui_state["at"] = time.monotonic()
+    story.decide(None, fg)  # ghi nhận lại
+    story._chain_due = time.monotonic() - 1.0
+    claim = story.decide(None, fg)
+    assert claim is not None and claim.reason == "gift_claim", claim
+    assert claim.stealth_kind == "claim", claim
+    assert "ad" not in story.last_action_at, "không chờ 35s trong video"
+    print("✓ Dwell nằm ở Hộp quà, sau thưởng đóng ngay (không chờ hết video)")
 
 
 def check_storyblast_chain_tab_gate() -> None:
@@ -283,10 +320,10 @@ def check_storyblast_skip_flow() -> None:
     assert back.stealth_kind == "flow", back
     assert "ad" not in story.last_action_at, "back() không được mark nhịp ad 35s"
 
-    story.last_action_at["ad"] = time.monotonic() - 4.0
+    story.last_action_at["flow"] = time.monotonic() - 4.0
     close = story.decide(None, ad)
     assert close is not None and close.reason == "close_after_store", close
-    assert close.stealth_kind == "ad", close
+    assert close.stealth_kind == "flow", close
 
     # Về feed sau QC: không restart dù ad_started_at đã cũ, và không giữ heuristic.
     story.vision.active = False
@@ -452,6 +489,20 @@ def check_reward_skip() -> None:
     story.ui_state["at"] = time.monotonic()
     assert story.decide(frame, fg) is not None
 
+    # Mintegral: sau lần bấm đầu, node close biến mất khỏi dump nhưng vẫn cần
+    # bấm lần 2 cùng tọa độ đã latch.
+    lost = NoGap(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=0.0, max_skip_retries=3
+    )
+    lost.ui_state = {"ad_rewarded": True, "ad_skip": skip,
+                     "at": time.monotonic()}
+    first = lost.decide(frame, fg)
+    assert first is not None and (first.x, first.y) == (406, 63), first
+    lost.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
+    second = lost.decide(frame, fg)
+    assert second is not None and (second.x, second.y) == (406, 63), second
+    assert second.reason == "skip_after_reward", second
+
     # Dump quá cũ thì không bấm vào nút đã biến mất.
     stale = NoGap(  # type: ignore[arg-type]
         EmptyVision(), chain_delay=0.0, max_skip_retries=3
@@ -502,17 +553,17 @@ def check_store_back_ui_close() -> None:
     story.ad_started_at = time.monotonic()
     story._store_seen = True
     story.ui_state = {"ad_skip": (1017, 159, 69, 69), "at": time.monotonic()}
-    story.last_action_at["ad"] = time.monotonic() - 4.0
+    story.last_action_at["flow"] = time.monotonic() - 4.0
     frame = np.zeros((960, 432, 3), dtype=np.uint8)  # frame scrcpy thật
     close = story.decide(frame, ad)
     assert close is not None and close.reason == "close_after_store", close
-    assert close.kind == "tap" and close.stealth_kind == "ad", close
+    assert close.kind == "tap" and close.stealth_kind == "flow", close
     assert (close.x, close.y) == (406, 63), close
 
     # Dump cũ hơn ngưỡng thì không bấm vào nút đóng đã biến mất.
     story._store_seen = True
     story.ui_state = {"ad_skip": (1017, 159, 69, 69), "at": time.monotonic() - 120}
-    story.last_action_at["ad"] = time.monotonic() - 4.0
+    story.last_action_at["flow"] = time.monotonic() - 4.0
     assert story.decide(None, ad) is None
 
     # Playable Mintegral không có nút đóng góc phải: heuristic X ở giữa frame
@@ -527,7 +578,7 @@ def check_store_back_ui_close() -> None:
     story.vision = HeuristicVision()  # type: ignore[assignment]
     story._store_seen = True
     story.ui_state = {}
-    story.last_action_at["ad"] = time.monotonic() - 4.0
+    story.last_action_at["flow"] = time.monotonic() - 4.0
     assert story.decide(frame, ad) is None
     print("✓ QC sau back: bấm closeButton từ UI dump dù frame đen")
 
@@ -561,7 +612,7 @@ def check_ad_heuristic_scope() -> None:
     story2.decide(frame, store)
     story2._store_at = time.monotonic() - 3.0
     assert story2.decide(frame, store) is not None  # back()
-    story2.last_action_at["ad"] = time.monotonic() - 4.0
+    story2.last_action_at["flow"] = time.monotonic() - 4.0
     close = story2.decide(frame, ad)
     assert close is not None and close.reason == "close_after_store", close
     print("✓ heuristic X chỉ bật trong QC, không bắn trên feed")
@@ -576,7 +627,7 @@ def check_flow_stealth() -> None:
     assert low <= 1_000 and high <= 1_000, (low, high)
     ad_low, ad_high = policy._range_for("ad")
     assert ad_low >= 35_000 and ad_high >= ad_low, (ad_low, ad_high)
-    print("✓ stealth: skip/back dùng nhịp flow, chỉ close thưởng dùng nhịp ad 35s")
+    print("✓ stealth: skip/back/close sau thưởng dùng nhịp flow, không chờ video 35s")
 
 
 def check_display_size_parse() -> None:
@@ -621,6 +672,7 @@ def main() -> int:
     check_cli_defaults()
     check_storyblast_gate()
     check_storyblast_auto_chain()
+    check_popup_dwell()
     check_storyblast_chain_tab_gate()
     check_storyblast_ui_parser()
     check_storyblast_skip_flow()

@@ -187,8 +187,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="StoryBlast: tắt tự bấm Nhận thưởng khi popup Hộp quà xuất hiện",
     )
     parser.add_argument(
-        "--chain-delay", type=float, default=3.0,
-        help="StoryBlast: delay từ lúc thấy Hộp quà đến lúc bấm Nhận thưởng (giây, mặc định: 3)",
+        "--chain-delay", type=float, default=12.0,
+        help="StoryBlast: dwell ngẫu nhiên trên popup Hộp quà trước khi bấm Nhận thưởng (giây, mặc định: 12)",
     )
     parser.add_argument(
         "--chain-cooldown", type=float, default=90.0,
