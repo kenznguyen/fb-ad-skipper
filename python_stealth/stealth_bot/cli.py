@@ -434,7 +434,11 @@ def main(argv=None) -> int:
                             ) as fh:
                                 fh.write(last_xml)
                         try:
+                            time.sleep(0.8)
                             post = adb.shell(UI_DUMP_COMMAND, timeout=30)
+                            if not post.strip().startswith("<"):
+                                time.sleep(0.5)
+                                post = adb.shell(UI_DUMP_COMMAND, timeout=30)
                             with open(
                                 os.path.join(args.capture_xml_dir, f"after_{stamp}.xml"),
                                 "w", encoding="utf-8",
@@ -464,7 +468,11 @@ def main(argv=None) -> int:
                             ) as fh:
                                 fh.write(last_xml)
                         try:
+                            time.sleep(0.8)
                             post = adb.shell(UI_DUMP_COMMAND, timeout=30)
+                            if not post.strip().startswith("<"):
+                                time.sleep(0.5)
+                                post = adb.shell(UI_DUMP_COMMAND, timeout=30)
                             with open(
                                 os.path.join(args.capture_xml_dir, f"after_{stamp}.xml"),
                                 "w", encoding="utf-8",
