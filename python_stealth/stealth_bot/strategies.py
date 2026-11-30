@@ -272,7 +272,28 @@ class StoryBlastStrategy(FlickJoyStrategy):
     """
 
     PACKAGE = "com.story.blast.video.play"
-    PASSIVE_AD_ACTIVITIES = ("AppLovinFullscreenActivity",)
+    # Manifest khai báo MAX mediation với nhiều mạng; quảng cáo thưởng có thể
+    # do bất kỳ activity nào dưới đây phục vụ (đã quan sát AppLovin + Mintegral).
+    PASSIVE_AD_ACTIVITIES = (
+        "AppLovinFullscreenActivity",
+        "AppLovinFullscreenImmersiveActivity",
+        "MBRewardVideoActivity",
+        "TTRewardVideoActivity",
+        "TTRewardExpressVideoActivity",
+        "ATRewardVideoActivity",
+        "VungleActivity",
+        "InneractiveFullscreenAdActivity",
+        "InMobiAdActivity",
+        "sg.bigo.ads.api.AdActivity",
+    )
+    AD_WEB_ACTIVITIES = (
+        "TTLandingPageActivity",
+        "TTPlayableLandingPageActivity",
+        "TTWebsiteActivity",
+        "WebLandPageActivity",
+        "AppLovinWebViewActivity",
+        "sg.bigo.ads.controller.form.AdFormActivity",
+    )
     REWARD_WAIT = 120.0  # playable chạy ~95s rồi tự đóng
     STORE_ACTIVITIES = ("com.android.vending", "com.google.android.finsky")
     # Skip hiện ở góc trái trên khi playable sang trang 2/2 và hết countdown.
@@ -285,6 +306,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         kwargs.setdefault("package", self.PACKAGE)
         kwargs.setdefault("reward_activity_keys", ())
         kwargs.setdefault("passive_ad_activity_keys", self.PASSIVE_AD_ACTIVITIES)
+        kwargs.setdefault("ad_web_keys", self.AD_WEB_ACTIVITIES)
         kwargs.setdefault("reward_wait", self.REWARD_WAIT)
         self.store_activity_keys = kwargs.pop(
             "store_activity_keys", self.STORE_ACTIVITIES

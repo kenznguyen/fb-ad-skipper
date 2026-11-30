@@ -128,6 +128,7 @@ def check_storyblast_gate() -> None:
     story = StoryBlastStrategy(RewardVision(), claim_cooldown=999.0)  # type: ignore[arg-type]
     assert story.reward_wait == 120.0, story.reward_wait
     assert "AppLovinFullscreenActivity" in story.passive_ad_activity_keys
+    assert "MBRewardVideoActivity" in story.passive_ad_activity_keys
     story.pending_reward_at = time.monotonic() - 200.0
     story.last_action_at["claim"] = time.monotonic()
     assert story.decide(None, "com.story.blast.video.play/com.applovin.adview.AppLovinFullscreenActivity") is None
