@@ -514,6 +514,49 @@ def check_reward_skip() -> None:
     print("✓ QC sau thưởng: tự bấm skip/đóng (scale frame), latch, cap 3 lần")
 
 
+def check_mintegral_double_close() -> None:
+    """Mintegral: close góc phải → CTA giữa mở CH Play → back → close lại."""
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    class NoGap(StoryBlastStrategy):
+        def _ready(self, kind, gap):
+            return True
+
+    ad = "com.story.blast.video.play/com.mbridge.msdk.reward.player.MBRewardVideoActivity"
+    store = "com.android.vending/com.google.android.finsky.activities.MainActivity"
+    frame = np.zeros((960, 432, 3), dtype=np.uint8)
+    skip = (1017, 159, 69, 69)
+    story = NoGap(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=0.0, store_back_delay=0.0,
+        max_skip_retries=3,
+    )
+    story.ui_state = {"ad_rewarded": True, "ad_skip": skip,
+                      "at": time.monotonic()}
+    first = story.decide(frame, ad)
+    assert first is not None and first.reason == "skip_after_reward", first
+    assert (first.x, first.y) == (406, 63), first
+
+    # CTA giữa playable mở CH Play. Bot không bấm CTA, chỉ back().
+    story.ui_state = {}
+    assert story.decide(frame, store) is not None
+    back = story.decide(frame, store)
+    assert back is not None and back.reason == "store_back", back
+
+    # Về lại QC: dump có thể không còn node close, nhưng vẫn cần bấm lần 2
+    # cùng bounds đã latch ở góc phải.
+    story.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
+    second = story.decide(frame, ad)
+    assert second is not None and second.reason == "close_after_store", second
+    assert (second.x, second.y) == (406, 63), second
+    assert second.stealth_kind == "flow", second
+    print("✓ Mintegral: close góc phải → CH Play → back → close lại cùng tọa độ")
+
+
 def check_store_back_limit() -> None:
     class EmptyVision:
         def match(self, frame, kind):
@@ -677,6 +720,7 @@ def main() -> int:
     check_storyblast_ui_parser()
     check_storyblast_skip_flow()
     check_reward_skip()
+    check_mintegral_double_close()
     check_store_back_limit()
     check_store_back_ui_close()
     check_no_fill_circuit_breaker()
