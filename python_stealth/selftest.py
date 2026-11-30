@@ -495,6 +495,18 @@ def check_storyblast_ui_parser() -> None:
     )
     assert center_cta["ad_skip"] is None, center_cta
 
+    mbridge = storyblast_ui_state(
+        '<hierarchy package="com.story.blast.video.play">'
+        '<node text="1s left to be rewarded" resource-id="com.story.blast.video.play:id/mbridge_tv_count"'
+        ' bounds="[28,125][344,194]" />'
+        '<node class="android.widget.ImageView" content-desc="closeButton"'
+        ' resource-id="com.story.blast.video.play:id/mbridge_rl_playing_close"'
+        ' clickable="true" bounds="[983,125][1052,194]" /></hierarchy>',
+        PACKAGES["storyblast"],
+    )
+    assert mbridge["ad_skip"] == (1017, 159, 69, 69), mbridge
+    assert mbridge["ad_rewarded"] is False, mbridge
+
     playable = storyblast_ui_state(
         '<hierarchy>'
         '<node content-desc="coppa私隐条例" clickable="true" bounds="[38,112][96,170]" />'
