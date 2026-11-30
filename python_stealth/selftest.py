@@ -346,6 +346,28 @@ def check_storyblast_ui_parser() -> None:
     print("✓ UI parser: tách popup Hộp quà khỏi popup đồng hồ, lấy đúng bounds nút nhận")
 
 
+def check_store_back_limit() -> None:
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    class NoGap(StoryBlastStrategy):
+        def _ready(self, kind, gap):
+            return True
+
+    story = NoGap(  # type: ignore[arg-type]
+        EmptyVision(), store_back_delay=0.0, max_store_back_retries=3
+    )
+    store = "com.android.vending/com.google.android.finsky.activities.MainActivity"
+    actions = [story.decide(None, store) for _ in range(8)]
+    backs = [a for a in actions if a is not None and a.reason == "store_back"]
+    assert len(backs) == 3, backs
+    print("✓ CH Play: tối đa 3 lần back, không spam khi store không thoát")
+
+
 def check_ad_heuristic_scope() -> None:
     class HeuristicVision:
         def match(self, frame, kind):
@@ -419,6 +441,7 @@ def main() -> int:
     check_storyblast_chain_tab_gate()
     check_storyblast_ui_parser()
     check_storyblast_skip_flow()
+    check_store_back_limit()
     check_no_fill_circuit_breaker()
     check_no_fill_no_restart()
     check_ad_heuristic_scope()

@@ -351,6 +351,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self.skip_x_ratio = kwargs.pop("skip_x_ratio", self.SKIP_X_RATIO)
         self.skip_y_ratio = kwargs.pop("skip_y_ratio", self.SKIP_Y_RATIO)
         self.store_back_delay = kwargs.pop("store_back_delay", 5.0)
+        self.max_store_back_retries = kwargs.pop("max_store_back_retries", 3)
         self.skip_retry_interval = kwargs.pop("skip_retry_interval", 10.0)
         self.max_skip_retries = kwargs.pop("max_skip_retries", 3)
         self.auto_chain = kwargs.pop("auto_chain", True)
@@ -365,6 +366,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._skip_retries = 0
         self._store_seen = False
         self._store_at = 0.0
+        self._store_back_retries = 0
         self._chain_stage = 0          # 0 = chờ popup Hộp quà, 1 = chờ bấm Nhận thưởng
         self._chain_at = 0.0
         self._chain_until = 0.0
@@ -447,14 +449,23 @@ class StoryBlastStrategy(FlickJoyStrategy):
             if not self._store_seen:
                 self._store_seen = True
                 self._store_at = now
+                self._store_back_retries = 0
                 self._say("skip → CH Play → chờ back()")
-            if now - self._store_at >= self.store_back_delay and self._ready(
-                "flow", 3.0
+            if (
+                now - self._store_at >= self.store_back_delay
+                and self._store_back_retries < self.max_store_back_retries
+                and self._ready("flow", 3.0)
             ):
                 # Chỉ mark "flow" để chính back() này không tự chặn lần sau.
                 # Đừng mark "ad": stealth_kind="flow" đã tách nhịp khỏi 35s của close.
                 self._mark("flow")
+                self._store_back_retries += 1
                 return Action("back", reason="store_back", stealth_kind="flow")
+            if self._store_back_retries >= self.max_store_back_retries:
+                self._say_once(
+                    "store_back_limit",
+                    "CH Play không thoát sau 3 lần back, bỏ qua chu trình này",
+                )
             return None
 
         if in_ad:
@@ -505,6 +516,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # Đóng hẳn cửa sổ heuristic X để không bắn nhầm trên feed.
         if self._store_seen:
             self._store_seen = False
+            self._store_back_retries = 0
         self.ad_context_until = 0.0
         self._passive_started_at = 0.0
         self._skip_retries = 0
