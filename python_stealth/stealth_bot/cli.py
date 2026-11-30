@@ -436,7 +436,9 @@ def main(argv=None) -> int:
                         try:
                             time.sleep(0.8)
                             post = adb.shell(UI_DUMP_COMMAND, timeout=30)
-                            if not post.strip().startswith("<"):
+                            for _ in range(2):
+                                if post.strip().startswith("<"):
+                                    break
                                 time.sleep(0.5)
                                 post = adb.shell(UI_DUMP_COMMAND, timeout=30)
                             with open(
@@ -470,7 +472,9 @@ def main(argv=None) -> int:
                         try:
                             time.sleep(0.8)
                             post = adb.shell(UI_DUMP_COMMAND, timeout=30)
-                            if not post.strip().startswith("<"):
+                            for _ in range(2):
+                                if post.strip().startswith("<"):
+                                    break
                                 time.sleep(0.5)
                                 post = adb.shell(UI_DUMP_COMMAND, timeout=30)
                             with open(
