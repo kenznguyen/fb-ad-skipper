@@ -11,6 +11,8 @@ class Adb:
     def __init__(self, serial: Optional[str] = None, binary: str = "adb"):
         self.binary = binary
         self.serial = serial
+        self.last_stderr = ""
+        self.last_returncode = 0
 
     def base(self) -> List[str]:
         cmd = [self.binary]
@@ -20,15 +22,26 @@ class Adb:
 
     def run(self, *args: str, timeout: int = 30, check: bool = False) -> str:
         cmd = self.base() + list(args)
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, errors="ignore"
-        )
+        try:
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=timeout, errors="ignore"
+            )
+        except subprocess.TimeoutExpired as exc:
+            self.last_stderr = f"timeout {timeout}s"
+            self.last_returncode = 124
+            raise RuntimeError(
+                f"adb timeout: {' '.join(cmd)} timed out after {timeout}s"
+            ) from exc
+        self.last_stderr = (result.stderr or "").strip()
+        self.last_returncode = result.returncode
         if check and result.returncode != 0:
-            raise RuntimeError(f"adb thất bại: {' '.join(cmd)} -> {result.stderr.strip()}")
+            raise RuntimeError(
+                f"adb thất bại: {' '.join(cmd)} -> {self.last_stderr}"
+            )
         return (result.stdout or "").strip()
 
-    def shell(self, command: str, timeout: int = 30) -> str:
-        return self.run("shell", command, timeout=timeout)
+    def shell(self, command: str, timeout: int = 30, check: bool = False) -> str:
+        return self.run("shell", command, timeout=timeout, check=check)
 
     def devices(self) -> List[str]:
         out = self.run("devices", timeout=15)
@@ -83,11 +96,15 @@ class Adb:
         self.run("push", src, dst, timeout=120, check=True)
 
     def display_size(self) -> tuple[int, int]:
-        return self.parse_display_size(self.shell("wm size"))
+        output = self.shell("wm size", timeout=15, check=True)
+        parsed = self.parse_display_size(output)
+        if parsed is None:
+            raise RuntimeError(f"không đọc được kích thước màn hình từ `wm size`: {output!r}")
+        return parsed
 
     @staticmethod
-    def parse_display_size(output: str) -> tuple[int, int]:
-        """Override size (nếu có) được ưu tiên hơn Physical size."""
+    def parse_display_size(output: str) -> Optional[tuple[int, int]]:
+        """Override size (nếu có) được ưu tiên hơn Physical size; None nếu lỗi."""
 
         def parse(line: str) -> Optional[tuple[int, int]]:
             value = line.split(":", 1)[-1].strip().lower()
@@ -105,7 +122,7 @@ class Adb:
                     return parsed
             if "Physical size:" in line and physical is None:
                 physical = parse(line)
-        return physical or (1080, 2400)
+        return physical
 
     def foreground(self) -> str:
         out = self.shell("dumpsys window")

@@ -84,6 +84,7 @@ class ScrcpyClient:
         self.device_name = ""
         self.frames_received = 0
         self._server_log: list[str] = []
+        self.ffmpeg_stderr: list[str] = []
 
     @staticmethod
     def _default_server_path() -> str:
@@ -294,8 +295,12 @@ class ScrcpyClient:
         def drain_stderr() -> None:
             try:
                 if self._ffmpeg and self._ffmpeg.stderr:
-                    for _ in self._ffmpeg.stderr:
-                        pass
+                    for line in self._ffmpeg.stderr:
+                        text = line.rstrip()
+                        if text:
+                            self.ffmpeg_stderr.append(text)
+                            if len(self.ffmpeg_stderr) > 200:
+                                self.ffmpeg_stderr.pop(0)
             except (OSError, ValueError):
                 pass
 

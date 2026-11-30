@@ -594,6 +594,36 @@ def check_reward_skip() -> None:
     print("✓ QC sau thưởng: bấm skip/đóng 1 lần, CTA playable tối đa 1 lần + retry khi fail")
 
 
+def check_note_result_reset() -> None:
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    s = StoryBlastStrategy(EmptyVision())  # type: ignore[arg-type]
+    s._mark("flow")
+    s._speed_at = time.monotonic()
+    action = type("A", (), {"kind": "tap", "reason": "close_after_store",
+                            "stealth_kind": "flow", "x": 1, "y": 1,
+                            "w": 1, "h": 1})()
+    s.note_result(action, False)
+    assert s.last_action_at["flow"] == 0.0, s.last_action_at
+    speed = type("A", (), {"kind": "tap", "reason": "speed_3x",
+                           "stealth_kind": "tap", "x": 1, "y": 1,
+                           "w": 1, "h": 1})()
+    s.note_result(speed, False)
+    assert s._speed_at == 0.0, s._speed_at
+    restart = type("A", (), {"kind": "restart", "reason": "ad_stuck",
+                             "stealth_kind": "tap", "x": 0, "y": 0,
+                             "w": 0, "h": 0})()
+    s.no_fill_streak = 2
+    s.note_result(restart, True)
+    assert s.no_fill_streak == 0 and s.no_fill_until == 0.0, s.__dict__
+    print("✓ note_result reset stealth kind + speed + no-fill restart")
+
+
 def check_ad_network_profiles() -> None:
     """Phân loại provider và chính sách khác nhau, stealth vẫn không biết."""
     applovin = classify_ad_network(
@@ -787,7 +817,7 @@ def check_display_size_parse() -> None:
     assert Adb.parse_display_size(
         "Physical size: 1080x2400\nOverride size: 720x1600"
     ) == (720, 1600)
-    assert Adb.parse_display_size("") == (1080, 2400)
+    assert Adb.parse_display_size("") is None
     print("✓ parse wm size ưu tiên Override size")
 
 
@@ -830,6 +860,7 @@ def main() -> int:
     check_storyblast_ui_parser()
     check_storyblast_skip_flow()
     check_reward_skip()
+    check_note_result_reset()
     check_ad_network_profiles()
     check_mintegral_double_close()
     check_store_back_limit()

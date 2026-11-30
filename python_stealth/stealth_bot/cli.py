@@ -277,6 +277,48 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _restore_focus(adb: Adb, component: str) -> None:
+    try:
+        adb.shell(f"am start -n {component}", timeout=15)
+        package = component.split("/", 1)[0]
+        focus = ""
+        for _ in range(8):
+            focus = adb.foreground()
+            if package in focus:
+                break
+            time.sleep(0.5)
+        if package in focus:
+            print(f"[bot] focus lại: {component}")
+        else:
+            print(f"[bot] am start đã gọi nhưng focus chưa thấy {package}: {focus}")
+    except Exception as exc:
+        print(f"[bot] không focus lại được: {exc}")
+
+
+def _capture_xml(
+    adb: Adb,
+    capture_dir: str,
+    stamp: str,
+    last_xml: str,
+) -> None:
+    os.makedirs(capture_dir, exist_ok=True)
+    if last_xml:
+        with open(os.path.join(capture_dir, f"before_{stamp}.xml"), "w", encoding="utf-8") as fh:
+            fh.write(last_xml)
+    try:
+        time.sleep(0.8)
+        post = adb.shell(UI_DUMP_COMMAND, timeout=30)
+        for _ in range(2):
+            if post.strip().startswith("<"):
+                break
+            time.sleep(0.5)
+            post = adb.shell(UI_DUMP_COMMAND, timeout=30)
+        with open(os.path.join(capture_dir, f"after_{stamp}.xml"), "w", encoding="utf-8") as fh:
+            fh.write(post)
+    except Exception:
+        pass
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     adb = Adb(args.serial)
@@ -301,8 +343,14 @@ def main(argv=None) -> int:
         max_fps=args.fps,
     )
     print(f"[bot] target={args.target} adb={adb.serial or devices[0]}")
-    client.start()
-    policy.screen = (client.width, client.height)
+    try:
+        client.start()
+        policy.screen = (client.width, client.height)
+    except Exception:
+        client.close()
+        if args.restore_focus and not args.snapshot:
+            _restore_focus(adb, args.restore_component)
+        raise
 
     reward_kwargs = {} if args.reward_wait is None else {"reward_wait": args.reward_wait}
     story_kwargs = {
@@ -425,29 +473,8 @@ def main(argv=None) -> int:
                         and action.reason in capture_reasons
                         and args.target == "storyblast"
                     ):
-                        os.makedirs(args.capture_xml_dir, exist_ok=True)
                         stamp = f"{int(time.time() * 1000)}_{action.reason}"
-                        if last_xml:
-                            with open(
-                                os.path.join(args.capture_xml_dir, f"before_{stamp}.xml"),
-                                "w", encoding="utf-8",
-                            ) as fh:
-                                fh.write(last_xml)
-                        try:
-                            time.sleep(0.8)
-                            post = adb.shell(UI_DUMP_COMMAND, timeout=30)
-                            for _ in range(2):
-                                if post.strip().startswith("<"):
-                                    break
-                                time.sleep(0.5)
-                                post = adb.shell(UI_DUMP_COMMAND, timeout=30)
-                            with open(
-                                os.path.join(args.capture_xml_dir, f"after_{stamp}.xml"),
-                                "w", encoding="utf-8",
-                            ) as fh:
-                                fh.write(post)
-                        except Exception:
-                            pass
+                        _capture_xml(adb, args.capture_xml_dir, stamp, last_xml)
                         capture_count += 1
                 else:
                     policy.wait_for(action.stealth_kind)
@@ -461,29 +488,8 @@ def main(argv=None) -> int:
                         and action.reason in capture_reasons
                         and args.target == "storyblast"
                     ):
-                        os.makedirs(args.capture_xml_dir, exist_ok=True)
                         stamp = f"{int(time.time() * 1000)}_{action.reason}"
-                        if last_xml:
-                            with open(
-                                os.path.join(args.capture_xml_dir, f"before_{stamp}.xml"),
-                                "w", encoding="utf-8",
-                            ) as fh:
-                                fh.write(last_xml)
-                        try:
-                            time.sleep(0.8)
-                            post = adb.shell(UI_DUMP_COMMAND, timeout=30)
-                            for _ in range(2):
-                                if post.strip().startswith("<"):
-                                    break
-                                time.sleep(0.5)
-                                post = adb.shell(UI_DUMP_COMMAND, timeout=30)
-                            with open(
-                                os.path.join(args.capture_xml_dir, f"after_{stamp}.xml"),
-                                "w", encoding="utf-8",
-                            ) as fh:
-                                fh.write(post)
-                        except Exception:
-                            pass
+                        _capture_xml(adb, args.capture_xml_dir, stamp, last_xml)
                         capture_count += 1
                     if args.debug and ok:
                         imwrite(
@@ -499,24 +505,13 @@ def main(argv=None) -> int:
         print("\n[bot] dừng bởi người dùng")
     finally:
         print(f"[bot] frames={client.frames_received}, đóng scrcpy…")
+        if client.frames_received == 0:
+            server_tail = " | ".join(client._server_log[-4:])
+            ffmpeg_tail = " | ".join(client.ffmpeg_stderr[-4:])
+            print(f"[bot] no-frame server={server_tail!r} ffmpeg={ffmpeg_tail!r}")
         client.close()
         if args.restore_focus and not args.snapshot:
-            try:
-                adb.shell(f"am start -n {args.restore_component}", timeout=15)
-                package = args.restore_component.split("/", 1)[0]
-                focus = ""
-                # am start trả về trước khi window mới có mCurrentFocus hợp lệ.
-                for _ in range(8):
-                    focus = adb.foreground()
-                    if package in focus:
-                        break
-                    time.sleep(0.5)
-                if package in focus:
-                    print(f"[bot] focus lại: {args.restore_component}")
-                else:
-                    print(f"[bot] am start đã gọi nhưng focus chưa thấy {package}: {focus}")
-            except Exception as exc:
-                print(f"[bot] không focus lại được: {exc}")
+            _restore_focus(adb, args.restore_component)
     return 0
 
 

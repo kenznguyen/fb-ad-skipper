@@ -61,7 +61,7 @@ MINTEGRAL_PROFILE = AdNetworkProfile(
 )
 PANGLE_PROFILE = AdNetworkProfile(
     "pangle",
-    activity_keys=("TTFullWebActivity", "TTReward", "bytedance", "OceanEngine", "Pangle"),
+    activity_keys=("TTFullWebActivity", "TTReward", "bytedance", "Pangle"),
     close_fallback_box=(1005, 159, 69, 69),
     max_close_attempts=3,
 )
@@ -114,6 +114,9 @@ class BaseStrategy:
 
     def note_result(self, action: Action, success: bool) -> None:
         if not success:
+            # `_mark` dùng kind stealth; `note_result` trước đây reset nhầm
+            # action.reason khiến cooldown claim/ad/flow không được hoàn trả.
+            self.last_action_at[action.stealth_kind] = 0.0
             self.last_action_at[action.reason] = 0.0
             # Tap hỏng không được tính vào quota NHÂN ĐÔI của task.
             if isinstance(self, FlickJoyStrategy) and action.reason.startswith("double("):
@@ -124,7 +127,12 @@ class BaseStrategy:
                 self._store_close_retries = max(0, self._store_close_retries - 1)
             if isinstance(self, StoryBlastStrategy) and action.reason == "playable_cta":
                 self._cta_retries = max(0, self._cta_retries - 1)
+            if isinstance(self, StoryBlastStrategy) and action.reason in ("speed_settings", "speed_3x"):
+                self._speed_at = 0.0
             self._say(f"thất bại: {action.reason}")
+        if action.kind == "restart" and isinstance(self, FlickJoyStrategy):
+            self._reset_pending()
+            self.no_fill_streak = 0
 
 
 class FlickJoyStrategy(BaseStrategy):
