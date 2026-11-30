@@ -255,6 +255,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="StoryBlast: bỏ qua UI dump cũ hơn N giây (mặc định: 60)",
     )
     parser.add_argument("--duration", type=float, default=0, help="chạy N giây rồi dừng (0 = vô hạn)")
+    parser.add_argument(
+        "--capture-xml-dir", default=None,
+        help="StoryBlast: lưu XML trước/sau skip/CTA/store/close để cải thiện parser (tùy chọn)",
+    )
     parser.add_argument("--snapshot", default=None, help="lưu 1 frame rồi thoát (dùng để cắt template)")
     parser.add_argument("--dry-run", action="store_true", help="chỉ log, không bấm")
     parser.add_argument(
@@ -334,6 +338,9 @@ def main(argv=None) -> int:
     saved = False
     foreground = ""
     next_fg_check = 0.0
+    last_xml = ""
+    capture_count = 0
+    capture_reasons = {"skip_after_reward", "playable_cta", "store_back", "close_after_store"}
     try:
         while True:
             frame = client.latest_frame()
@@ -368,6 +375,7 @@ def main(argv=None) -> int:
                 if args.target == "storyblast":
                     try:
                         xml = adb.shell(UI_DUMP_COMMAND, timeout=30)
+                        last_xml = xml
                         strategy.ui_state = storyblast_ui_state(
                             xml, PACKAGES["storyblast"]
                         )
@@ -392,12 +400,60 @@ def main(argv=None) -> int:
                     ok = client.back() if not args.dry_run else True
                     policy.note(action.stealth_kind, ok)
                     strategy.note_result(action, ok)
+                    if (
+                        args.capture_xml_dir
+                        and not args.dry_run
+                        and action.reason in capture_reasons
+                        and args.target == "storyblast"
+                    ):
+                        os.makedirs(args.capture_xml_dir, exist_ok=True)
+                        stamp = f"{int(time.time() * 1000)}_{action.reason}"
+                        if last_xml:
+                            with open(
+                                os.path.join(args.capture_xml_dir, f"before_{stamp}.xml"),
+                                "w", encoding="utf-8",
+                            ) as fh:
+                                fh.write(last_xml)
+                        try:
+                            post = adb.shell(UI_DUMP_COMMAND, timeout=30)
+                            with open(
+                                os.path.join(args.capture_xml_dir, f"after_{stamp}.xml"),
+                                "w", encoding="utf-8",
+                            ) as fh:
+                                fh.write(post)
+                        except Exception:
+                            pass
+                        capture_count += 1
                 else:
                     policy.wait_for(action.stealth_kind)
                     x, y = policy.jitter(action.x, action.y, action.w, action.h)
                     ok = client.tap(x, y) if not args.dry_run else True
                     policy.note(action.stealth_kind, ok)
                     strategy.note_result(action, ok)
+                    if (
+                        args.capture_xml_dir
+                        and not args.dry_run
+                        and action.reason in capture_reasons
+                        and args.target == "storyblast"
+                    ):
+                        os.makedirs(args.capture_xml_dir, exist_ok=True)
+                        stamp = f"{int(time.time() * 1000)}_{action.reason}"
+                        if last_xml:
+                            with open(
+                                os.path.join(args.capture_xml_dir, f"before_{stamp}.xml"),
+                                "w", encoding="utf-8",
+                            ) as fh:
+                                fh.write(last_xml)
+                        try:
+                            post = adb.shell(UI_DUMP_COMMAND, timeout=30)
+                            with open(
+                                os.path.join(args.capture_xml_dir, f"after_{stamp}.xml"),
+                                "w", encoding="utf-8",
+                            ) as fh:
+                                fh.write(post)
+                        except Exception:
+                            pass
+                        capture_count += 1
                     if args.debug and ok:
                         imwrite(
                             os.path.join(os.path.dirname(args.snapshot or "debug.png"),

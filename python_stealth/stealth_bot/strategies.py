@@ -57,7 +57,7 @@ MINTEGRAL_PROFILE = AdNetworkProfile(
     cta_middle_opens_store=True,
     cta_fallback_box=(540, 1200, 400, 300),
     max_close_attempts=3,
-    max_playable_cta_taps=2,
+    max_playable_cta_taps=1,
 )
 PANGLE_PROFILE = AdNetworkProfile(
     "pangle",
@@ -397,7 +397,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
     # đẩy sang CH Play. Dump thường không lấy được text CTA → fallback tọa độ
     # device đã quan sát (center ~[540,1200]).
     CTA_FALLBACK_BOX = (540, 1200, 400, 300)
-    MAX_PLAYABLE_CTA_TAPS = 2
+    MAX_PLAYABLE_CTA_TAPS = 1
     APPLOVIN_SKIP_KEYS = (
         "AppLovinFullscreenActivity",
         "AppLovinFullscreenImmersiveActivity",

@@ -549,9 +549,9 @@ def check_reward_skip() -> None:
     story.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
     cta1 = story.decide(frame, fg)
     assert cta1 is not None and cta1.reason == "playable_cta", cta1
-    cta2 = story.decide(frame, fg)
-    assert cta2 is not None and cta2.reason == "playable_cta", cta2
-    assert story.decide(frame, fg) is None
+    assert story.decide(frame, fg) is None, "không spam CTA khi chưa sang CH Play"
+    story.note_result(cta1, False)  # tap hỏng → retry 1 lần
+    assert story.decide(frame, fg).reason == "playable_cta"
 
     # Vẫn ở QC sau khi bấm CTA: chỉ close lại sau khi đã đi qua CH Play →
     # back (xem check_mintegral_double_close).
@@ -573,7 +573,7 @@ def check_reward_skip() -> None:
     stale.ui_state = {"ad_rewarded": False, "ad_skip": skip,
                       "at": time.monotonic() - 120}
     assert stale.decide(frame, fg) is None
-    print("✓ QC sau thưởng: bấm skip/đóng 1 lần, CTA playable tối đa 2 lần")
+    print("✓ QC sau thưởng: bấm skip/đóng 1 lần, CTA playable tối đa 1 lần + retry khi fail")
 
 
 def check_ad_network_profiles() -> None:
@@ -592,7 +592,7 @@ def check_ad_network_profiles() -> None:
     assert not mintegral.pre_reward_store_flow, mintegral
     assert not mintegral.heuristic_close, mintegral
     assert mintegral.double_close_after_cta and mintegral.cta_middle_opens_store, mintegral
-    assert mintegral.max_playable_cta_taps == 2, mintegral
+    assert mintegral.max_playable_cta_taps == 1, mintegral
 
     bigo = classify_ad_network("com.story.blast.video.play/sg.bigo.ads.api.AdActivity")
     assert bigo.name == "bigo", bigo
