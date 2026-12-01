@@ -858,7 +858,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 and self._reward_skip_retries == 1
                 and not self._store_seen
                 and not state.get("ad_cta")
-                and bounds
+                and state.get("ad_skip")   # nút close góc phải phải thật sự hiện trong dump
                 and network.double_close_after_cta
                 and self._ready("flow", 3.0)
             ):

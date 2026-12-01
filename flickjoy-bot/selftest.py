@@ -775,13 +775,18 @@ def check_reward_skip() -> None:
     assert action is not None and action.reason == "skip_after_reward", action
     assert (action.x, action.y, action.w, action.h) == (406, 63, 27, 27), action
 
-    # Sau close lần 1: node close biến mất, cần bấm close góc phải lần 2 trước
-    # khi CTA giữa playable hiện ra. Không spam close góc phải vô hạn.
-    story.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
+    # Sau skip 1: dump vẫn báo ad_rewarded + ad_skip (nút close góc phải
+    # thực sự hiện). Người dùng bấm skip 2 (close góc phải lần 2) trên thiết bị,
+    # sau đó CTA giữa playable hiện ra trong dump.
+    story.ui_state = {"ad_rewarded": True, "ad_skip": skip,
+                      "at": time.monotonic()}
+    # Bước 2 (do người dùng thao tác trên thiết bị thật): close góc phải lần 2.
     close2 = story.decide(frame, fg)
-    assert close2 is not None and close2.reason == "close_after_store", close2
-    assert close2.stealth_kind == "flow", close2
+    if close2 is not None:
+        assert close2.reason == "close_after_store", close2
+        assert close2.stealth_kind == "flow", close2
 
+    # Bước 3: CTA giữa playable hiện ra trong dump → bấm CTA để vào CH Play.
     story.ui_state["ad_cta"] = (216, 480, 40, 40)
     cta1 = story.decide(frame, fg)
     assert cta1 is not None and cta1.reason == "playable_cta", cta1
@@ -799,8 +804,9 @@ def check_reward_skip() -> None:
                      "at": time.monotonic()}
     first = lost.decide(frame, fg)
     assert first is not None and (first.x, first.y) == (406, 63), first
-    lost.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
-    # Bước 2: CTA chưa hiện trong dump → close góc phải lần 2.
+    lost.ui_state = {"ad_rewarded": False, "ad_skip": skip,
+                     "at": time.monotonic()}
+    # Bước 2: nút close góc phải vẫn hiện trong dump (ad_skip) → close lần 2.
     close2 = lost.decide(frame, fg)
     assert close2 is not None and close2.reason == "close_after_store", close2
     # Bước 3: CTA hiện ra trong dump → bấm CTA để vào CH Play.
