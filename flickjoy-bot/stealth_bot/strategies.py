@@ -854,8 +854,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
             # Bước 2: đã skip 1 lần nhưng CTA giữa playable chưa hiện ra
             # (dump không có ad_cta) → bấm close góc phải lần 2 để CTA hiện ra.
             if (
-                self._reward_seen_at
-                and self._reward_skip_retries == 1
+                self._reward_skip_retries == 1
                 and not self._store_seen
                 and not state.get("ad_cta")
                 and state.get("ad_skip")   # nút close góc phải phải thật sự hiện trong dump
@@ -924,7 +923,11 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self.ad_context_until = 0.0
         self._passive_started_at = 0.0
         self._skip_retries = 0
-        self._reward_seen_at = 0.0
+        # Chỉ reset _reward_seen_at khi nút close góc phải đã biến mất
+        # (QC đã đóng thực sự). Nếu nút vẫn còn, giữ lại để bước 2
+        # có thể chạy ở frame sau ngay cả khi dump mất text "ad_rewarded".
+        if not state.get("ad_skip"):
+            self._reward_seen_at = 0.0
         self._reward_skip_box = None
         self._store_close_retries = 0
         self._cta_retries = 0
