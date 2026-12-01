@@ -532,8 +532,9 @@ def main(argv=None) -> int:
             action = strategy.decide(frame, foreground)
             if action is not None:
                 print(
-                    f"[bot] {time.strftime('%H:%M:%S')} {action.kind} "
-                    f"({action.x},{action.y}) {action.reason}"
+                    f"[bot] {time.strftime('%H:%M:%S')} ACTION {action.kind} "
+                    f"({action.x},{action.y}) {action.reason} stealth={action.stealth_kind} "
+                    f"focus={foreground[:70]}"
                 )
                 if action.kind == "restart":
                     if not args.dry_run:
