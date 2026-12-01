@@ -200,6 +200,21 @@ def check_flickjoy_passive_ad() -> None:
     )
     assert inmobi is not None and inmobi.kind == "back", inmobi
 
+    # AdMob fullscreen ad → back().
+    flick.last_action_at.clear()
+    admob = flick.decide(
+        None,
+        "com.popreels.dramas/com.google.android.gms.ads.AdActivity",
+    )
+    assert admob is not None and admob.kind == "back", admob
+
+    # Moloco fullscreen webview ad → back().
+    flick.last_action_at.clear()
+    moloco = flick.decide(
+        None, "com.popreels.dramas/com.moloco.ads.FullscreenWebviewActivity"
+    )
+    assert moloco is not None and moloco.kind == "back", moloco
+
     # Không có activity QC (no-fill thật) vẫn phải báo sau reward_wait.
     fresh = FlickJoyStrategy(  # type: ignore[arg-type]
         EmptyVision(), claim_cooldown=999.0, reward_wait=1.0

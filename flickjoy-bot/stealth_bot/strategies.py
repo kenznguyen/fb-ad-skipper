@@ -253,6 +253,29 @@ class FlickJoyStrategy(BaseStrategy):
             )
             self.no_fill_streak = 0
             return
+
+    def _close_ad(self, frame, now: float):
+        """Xử lý nút đóng QC: template close + heuristic X, nhịp 'ad' 35s.
+
+        Cùng logic cho FlickJoy và StoryBlast; giữ một chỗ duy nhất để quy tắc
+        đóng quảng cáo không bị phân ngả giữa hai strategy.
+        """
+        closes = self.vision.match(frame, "close")
+        if now < self.ad_context_until:
+            closes += self.vision.detect_close_heuristic(frame)
+        if closes:
+            close = max(closes, key=lambda d: d.confidence)
+            if self._ready("ad", 35.0):
+                self._mark("ad")
+                self._reset_pending()
+                self.ad_context_until = now + self.ad_context_window
+                return Action(
+                    "tap", close.x, close.y, "ad", f"close({close.confidence:.2f})",
+                    close.w, close.h,
+                )
+            self.ad_started_at = self.ad_started_at or now
+            return None
+        return None
         self.no_fill_until = max(self.no_fill_until, now + self.no_fill_backoff)
         self._say(
             f"QC không tải sau {self.reward_wait:.0f}s → "
@@ -348,23 +371,9 @@ class FlickJoyStrategy(BaseStrategy):
                 self.ad_started_at = 0.0
                 return Action(kind="restart", reason="ad_stuck")
 
-        closes = self.vision.match(frame, "close")
-        if now < self.ad_context_until:
-            closes += self.vision.detect_close_heuristic(frame)
-
-        # QC đang mở: chờ nhịp 'ad' (stealth áp dụng tối thiểu 35s cho QC thưởng).
-        if closes:
-            close = max(closes, key=lambda d: d.confidence)
-            if self._ready("ad", 35.0):
-                self._mark("ad")
-                self._reset_pending()
-                self.ad_context_until = now + self.ad_context_window
-                return Action(
-                    "tap", close.x, close.y, "ad", f"close({close.confidence:.2f})",
-                    close.w, close.h,
-                )
-            self.ad_started_at = self.ad_started_at or now
-            return None
+        result = self._close_ad(frame, now)
+        if result is not None:
+            return result
 
         if now < self.no_fill_until:
             return None
