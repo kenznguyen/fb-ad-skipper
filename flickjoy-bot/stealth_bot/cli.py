@@ -1,4 +1,4 @@
-"""CLI: python -m stealth_bot --target flickjoy|storyblast"""
+"""CLI: python -m stealth_bot --target flickjoy|storyblast (scrcpy bot)"""
 
 from __future__ import annotations
 

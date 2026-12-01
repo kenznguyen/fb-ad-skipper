@@ -5,7 +5,7 @@ Repo chứa **hai bot độc lập**, mỗi bot nằm trong một thư mục ri�
 | Thư mục | Bot | Nền tảng |
 |---|---|---|
 | [`orb-quest-bot/`](orb-quest-bot/) | Orb Quest, Crystal Blast, Buble Crush — bấm banh màu, nhận thưởng, đóng quảng cáo | Android (Accessibility Service) |
-| [`flickjoy-bot/`](flickjoy-bot/) | FlickJoy, StoryBlast — đóng quảng cáo, nhận thưởng | Python + scrcpy (không cần Accessibility) |
+| [`flickjoy-bot/`](flickjoy-bot/) | scrcpy bot (FlickJoy / StoryBlast) — đóng quảng cáo, nhận thưởng | Python + scrcpy (không cần Accessibility) |
 
 ## Dùng bot nào?
 

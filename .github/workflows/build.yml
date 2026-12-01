@@ -44,7 +44,7 @@ jobs:
         run: ls -lh app/build/outputs/apk/debug/
 
   flickjoy-bot:
-    name: Self-test FlickJoy bot
+    name: Self-test scrcpy bot
     runs-on: ubuntu-latest
     defaults:
       run:

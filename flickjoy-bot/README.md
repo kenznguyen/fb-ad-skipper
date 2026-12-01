@@ -1,8 +1,8 @@
-# FlickJoy / StoryBlast bot: scrcpy + NumPy/Pillow
+# scrcpy bot: FlickJoy / StoryBlast
 
 Bot Python thuần: lấy màn hình qua **scrcpy**, nhận diện ảnh bằng **NumPy + Pillow** (API kiểu OpenCV, tương thích Android/Python 3.14 nơi không có wheel cv2), bấm qua **scrcpy control socket**. **Không dùng Accessibility Service**, không cần cài app skipper trên máy (chỉ cần adb).
 
-Đây là một trong hai bot của repo; bot còn lại là [`orb-quest-bot/`](../orb-quest-bot/) (Android, cho Orb Quest/Crystal Blast). Hai bot độc lập, không cần cài cùng lúc.
+Bot này tên là **scrcpy bot**, dùng chung cơ chế scrcpy cho cả **FlickJoy** (`com.popreels.dramas`) và **StoryBlast** (`com.story.blast.video.play`). Bot còn lại là [`orb-quest-bot/`](../orb-quest-bot/) (Android, cho Orb Quest/Crystal Blast). Hai bot độc lập, không cần cài cùng lúc.
 
 ## Cài đặt
 
