@@ -470,11 +470,6 @@ class StoryBlastStrategy(FlickJoyStrategy):
     # đẩy sang CH Play. Dump thường không lấy được text CTA → fallback tọa độ
     # device đã quan sát (center ~[540,1200]).
     CTA_FALLBACK_BOX = (540, 1200, 400, 300)
-    MAX_PLAYABLE_CTA_TAPS = 1
-    APPLOVIN_SKIP_KEYS = (
-        "AppLovinFullscreenActivity",
-        "AppLovinFullscreenImmersiveActivity",
-    )
     SKIP_AFTER = 75.0  # thời điểm dự kiến hết countdown trang 2/2
 
     # Popup Hộp quà 'Phần thưởng!' (đã quan sát trên thiết bị 1080x2400):
