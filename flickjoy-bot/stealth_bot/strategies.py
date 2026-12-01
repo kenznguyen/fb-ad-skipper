@@ -818,6 +818,10 @@ class StoryBlastStrategy(FlickJoyStrategy):
                         # mới sẽ reset qua claim / ad-end).
                         self._reward_skip_retries = self.max_skip_retries
                         self._reward_seen_at = 0.0
+                        # Close xong QC → cho phép task tiếp tục ngay,
+                        # không bị khoá 90s của _chain_until.
+                        self._chain_until = 0.0
+                        self._chain_stage = 0
                     return Action(
                         "tap", close.x, close.y, "flow", "close_after_store",
                         close.w, close.h,
@@ -827,7 +831,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
             # QC không tự đóng: sau 'you have been rewarded' bấm nút skip/đóng
             # do CLI đọc từ UI dump. Text thưởng có thể biến mất ở dump sau,
             # nên latch lại cho tới khi QC thực sự rời đi.
-            if state.get("ad_rewarded"):
+            if state.get("ad_rewarded") and self._reward_skip_retries < 2:
                 self._reward_seen_at = now
                 fresh = state.get("ad_skip")
                 if fresh and now - float(state.get("at", now)) <= self.chain_stage_timeout:
@@ -861,6 +865,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
             ):
                 self._mark("flow")
                 self._reward_skip_retries += 1
+                # Close #2 xong → cho phép task tiếp tục ngay, không khoá 90s.
+                self._chain_until = 0.0
+                self._chain_stage = 0
                 x, y, bw, bh = self._scaled_box(frame, bounds)
                 self._say(f"Close góc phải lần 2 để hiện CTA ({x},{y})")
                 return Action("tap", x, y, "flow", "close_after_store", bw, bh)
@@ -919,10 +926,20 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self._passive_started_at = 0.0
         self._skip_retries = 0
         self._reward_seen_at = 0.0
-        self._reward_skip_retries = 0
         self._reward_skip_box = None
         self._store_close_retries = 0
         self._cta_retries = 0
+        # QC đã đóng (sau 2 lần close): reset toàn bộ state thưởng để
+        # không còn lặp "tìm nút skip" và _chain_until không khoá 90s.
+        # Kiểm tra TRƯỚC khi reset _reward_skip_retries xuống 0 bên dưới.
+        if (
+            self._reward_skip_retries >= self.max_skip_retries
+            and not state.get("ad_rewarded")
+            and not state.get("ad_skip")
+        ):
+            self._chain_until = 0.0
+            self._chain_stage = 0
+        self._reward_skip_retries = 0
         base_action = super().decide(frame, foreground)
         # Base có thể vừa mở ad_context khi thấy close; trên feed StoryBlast đó
         # là nhận nhầm. Đóng lại dù base có action hay không (auto-chain không

@@ -930,6 +930,61 @@ def check_mintegral_double_close() -> None:
     print("✓ sau close cuối: chuỗi thưởng kết thúc, không re-emit close/CTA")
 
 
+
+def check_reward_skip_chain_unlock() -> None:
+    """Sau close #2: _chain_until/_chain_stage reset để task tiếp theo chạy ngay."""
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    class NoGap(StoryBlastStrategy):
+        def _ready(self, kind, gap):
+            return True
+
+    ad = "com.story.blast.video.play/com.mbridge.msdk.reward.player.MBRewardVideoActivity"
+    skip = (1017, 159, 69, 69)
+    frame = np.zeros((960, 432, 3), dtype=np.uint8)
+    story = NoGap(  # type: ignore[arg-type]
+        EmptyVision(), chain_delay=0.0, store_back_delay=0.0,
+        max_skip_retries=3,
+    )
+
+    # Trạng thái sau close #1: _reward_seen_at đã set, _reward_skip_retries = 1,
+    # dump vẫn báo ad_rewarded, _chain_until đang khoá 90s.
+    story._reward_seen_at = time.monotonic()
+    story._reward_skip_retries = 1
+    story._chain_until = time.monotonic() + 90.0
+    story._chain_stage = 1
+    story.ui_state = {"ad_rewarded": True, "ad_skip": skip,
+                      "at": time.monotonic()}
+
+    # Bước 2: dump chưa có ad_cta → close góc phải lần 2.
+    close2 = story.decide(frame, ad)
+    assert close2 is not None and close2.reason == "close_after_store", close2
+    # Sau close #2: _chain_until và _chain_stage phải reset → không khoá 90s.
+    assert story._chain_until == 0.0, story._chain_until
+    assert story._chain_stage == 0, story._chain_stage
+
+    # Dump sau close #2 vẫn báo ad_rewarded=True nhưng _reward_skip_retries >= 2
+    # → KHÔN set lại _reward_seen_at, không lặp "tìm nút skip".
+    seen_before = story._reward_seen_at
+    assert story._reward_seen_at == seen_before, "_reward_seen_at không bị thay đổi sau bước 2"
+    assert story._chain_until == 0.0, "_chain_until phải reset sau bước 2"
+    assert story._chain_stage == 0, "_chain_stage phải reset sau bước 2"
+
+    # Dump không còn ad_rewarded/ad_skip (QC đã đóng) và _reward_skip_retries >= max
+    # → _chain_until/_chain_stage giữ 0, sẵn sàng task tiếp theo.
+    feed = "com.story.blast.video.play/com.story.blast.video.play.MainActivity"
+    story.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
+    story.last_action_at["flow"] = time.monotonic() - 10.0
+    assert story.decide(frame, feed) is None, "QC đã đóng, không action gì nữa"
+    assert story._chain_until == 0.0, story._chain_until
+    assert story._chain_stage == 0, story._chain_stage
+    print("✓ sau close #2: _chain_until/_chain_stage reset, không lặp tìm nút skip")
+
 def check_store_back_limit() -> None:
     class EmptyVision:
         def match(self, frame, kind):
@@ -1209,6 +1264,7 @@ def main() -> int:
     check_note_result_reset()
     check_ad_network_profiles()
     check_mintegral_double_close()
+    check_reward_skip_chain_unlock()
     check_store_back_limit()
     check_store_back_ui_close()
     check_no_fill_circuit_breaker()
