@@ -814,8 +814,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
                     if reward_flow:
                         # Đóng QC lần cuối (sau CH Play → back → QC): kết thúc
                         # chuỗi thưởng. Đánh dấu xong để các nhánh close/CTA dưới
-                        # không còn phản hồi lại cho tới reward mới (mỗi reward
-                        # mới sẽ reset qua claim / ad-end).
+                        # không còn phản hồi lại cho tới reward mới.
                         self._reward_skip_retries = self.max_skip_retries
                         self._reward_seen_at = 0.0
                         # Close xong QC → cho phép task tiếp tục ngay,
@@ -847,7 +846,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 and self._ready("flow", 3.0)
             ):
                 self._mark("flow")
-                self._reward_skip_retries += 1
+                self._reward_skip_retries = 1
                 x, y, bw, bh = self._scaled_box(frame, bounds)
                 self._say(f"QC đã thưởng → bấm skip/đóng ({x},{y})")
                 return Action("tap", x, y, "flow", "skip_after_reward", bw, bh)
@@ -864,7 +863,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 and self._ready("flow", 3.0)
             ):
                 self._mark("flow")
-                self._reward_skip_retries += 1
+                self._reward_skip_retries = self.max_skip_retries
                 # Close #2 xong → cho phép task tiếp tục ngay, không khoá 90s.
                 self._chain_until = 0.0
                 self._chain_stage = 0
