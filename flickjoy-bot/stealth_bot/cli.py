@@ -425,7 +425,7 @@ def main(argv=None) -> int:
     print(f"[bot] target={args.target} adb={adb.serial or devices[0]}")
     # Log tập trung: console + file.
     _original_stdout = sys.stdout
-    _log_fh = open(LOG_PATH, "a", encoding="utf-8")
+    _log_fh = open(_LOG_PATH, "a", encoding="utf-8")
     sys.stdout = _TeeText(sys.stdout, _log_fh)
     try:
         client.start()
