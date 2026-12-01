@@ -585,7 +585,9 @@ class StoryBlastStrategy(FlickJoyStrategy):
 
         value = (state.get("speed_value") or "").lower()
         settings = state.get("speed_settings")
-        if value and value != "3.0x" and settings:
+        # Chỉ mở menu Cài đặt khi menu chưa mở — nếu menu đang mở mà thiếu
+        # speed_3x thì không nên re-tap ngược để tránh toggle đóng/mở lặp.
+        if value and value != "3.0x" and settings and not state.get("speed_menu_open"):
             x, y, bw, bh = self._scaled_box(frame, settings)
             self._speed_at = now
             self._mark("tap")
