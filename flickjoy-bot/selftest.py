@@ -686,9 +686,9 @@ def check_storyblast_ui_parser() -> None:
     )
     assert no_reward["ad_skip"] is None, no_reward
 
-    # Các biến thể text thưởng của Mintegral / mạng khác cũng được nhận.
-    for text in ("Rewarded!", "Reward received", "thành công", "success",
-                 "completed", "hoàn tất"):
+    # Các biến thể text thưởng rõ ràng của Mintegral / mạng khác cũng được nhận.
+    for text in ("you have been rewarded", "you are rewarded",
+                 "nhận thưởng thành công", "đã nhận thưởng"):
         rw = storyblast_ui_state(
             f'<hierarchy><node text="{text}" bounds="[28,125][379,194]" />'
             '<node content-desc="closeButton" clickable="true"'
@@ -696,6 +696,16 @@ def check_storyblast_ui_parser() -> None:
         )
         assert rw["ad_rewarded"] is True, (text, rw)
         assert rw["ad_skip"] == (1017, 159, 69, 69), (text, rw)
+
+    # Countdown "left to rewarded" / "Rewarded!" ngắn gọn KHÔNG phải đã thưởng
+    # (tránh nhầm countdown chưa hết là đã nhận xong).
+    for text in ("Rewarded!", "30s left to rewarded", "13s left to rewarded"):
+        rw = storyblast_ui_state(
+            f'<hierarchy><node text="{text}" bounds="[28,125][379,194]" />'
+            '<node content-desc="closeButton" clickable="true"'
+            ' bounds="[983,125][1052,194]" /></hierarchy>'
+        )
+        assert rw["ad_rewarded"] is False, (text, rw)
 
     center_cta = storyblast_ui_state(
         '<hierarchy><node text="you have been rewarded" bounds="[28,125][379,194]" />'

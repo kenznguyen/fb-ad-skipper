@@ -107,8 +107,6 @@ CTA_TEXT_KEYS = (
 REWARD_TEXT_KEYS = (
     "you have been rewarded", "you are rewarded",
     "nhận thưởng thành công", "đã nhận thưởng",
-    # Mintegral và một số mạng khác dùng biến thể ngắn / tiếng Anh khác.
-    "rewarded", "reward", "thành công", "success", "completed", "hoàn tất",
 )
 
 

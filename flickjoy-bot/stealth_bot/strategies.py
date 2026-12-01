@@ -932,9 +932,10 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # QC đã đóng (sau 2 lần close): reset toàn bộ state thưởng để
         # không còn lặp "tìm nút skip" và _chain_until không khoá 90s.
         # Kiểm tra TRƯỚC khi reset _reward_skip_retries xuống 0 bên dưới.
+        # Dấu hiệu QC đã đóng: nút close biến mất khỏi dump (ad_skip=None),
+        # bất kể text "ad_rewarded" còn lại hay không.
         if (
             self._reward_skip_retries >= self.max_skip_retries
-            and not state.get("ad_rewarded")
             and not state.get("ad_skip")
         ):
             self._chain_until = 0.0
