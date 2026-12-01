@@ -107,6 +107,8 @@ CTA_TEXT_KEYS = (
 REWARD_TEXT_KEYS = (
     "you have been rewarded", "you are rewarded",
     "nhận thưởng thành công", "đã nhận thưởng",
+    # Mintegral và một số mạng khác dùng biến thể ngắn / tiếng Anh khác.
+    "rewarded", "reward", "thành công", "success", "completed", "hoàn tất",
 )
 
 
@@ -186,7 +188,8 @@ def storyblast_ui_state(
             if text.strip().lower() == "3.0x":
                 state["speed_3x"] = _bounds_box(node.get("bounds", ""))
         # '13s left to be rewarded' là countdown, KHÔNG phải đã thưởng.
-        if any(key in label for key in REWARD_TEXT_KEYS):
+        if any(key in label for key in REWARD_TEXT_KEYS) and \
+                "left to be rewarded" not in label:
             state["ad_rewarded"] = True
         box = _bounds_box(node.get("bounds", ""))
         if (
