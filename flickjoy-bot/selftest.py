@@ -1001,6 +1001,57 @@ def check_reward_skip_chain_unlock() -> None:
     assert story._chain_stage == 0, story._chain_stage
     print("✓ sau close #2: _chain_until/_chain_stage reset, không lặp tìm nút skip")
 
+def check_reward_skip_fallback() -> None:
+    # Sau skip 1, neu ad_skip khong hien trong dump qua skip2_fallback_timeout,
+    # bot bam vung goc phai co dinh thay vi cho mai.
+    class EmptyVision:
+        def match(self, frame, kind):
+            return []
+
+        def detect_close_heuristic(self, frame):
+            return []
+
+    class NoGap(StoryBlastStrategy):
+        def _ready(self, kind, gap):
+            return True
+
+    ad = "com.story.blast.video.play/com.mbridge.msdk.reward.player.MBRewardVideoActivity"
+    skip = (1017, 159, 69, 69)
+    frame = np.zeros((960, 432, 3), dtype=np.uint8)
+    story = NoGap(
+        EmptyVision(), chain_delay=0.0, store_back_delay=0.0,
+        max_skip_retries=3, skip2_fallback_timeout=2.0,
+    )
+
+    # Trang thai sau skip 1: _reward_seen_at da set, _reward_skip_retries = 1,
+    # dump bao ad_rewarded nhung KHONG co ad_skip (nut ">" khong co trong dump).
+    story._reward_seen_at = time.monotonic() - 3.0  # da qua 3s > timeout 2s
+    story._reward_skip_retries = 1
+    story._chain_until = time.monotonic() + 90.0
+    story._chain_stage = 1
+    story.ui_state = {"at": time.monotonic()}  # ad_skip=None, khong co ad_rewarded (de khong bi reset _reward_seen_at o buoc 1)
+
+    # Fallback: bam goc phai co dinh (khong can ad_skip trong dump).
+    action = story.decide(frame, ad)
+    assert action is not None and action.reason == "close_after_store", action
+    assert action.stealth_kind == "flow", action
+    # Sau fallback: _chain_until reset de khong khoa 90s.
+    assert story._chain_until == 0.0, story._chain_until
+    assert story._chain_stage == 0, story._chain_stage
+    assert story._reward_skip_retries == story.max_skip_retries, story._reward_skip_retries
+
+    # Neu chua den gio timeout (ad_skip van None), bot cho (khong emit).
+    story2 = NoGap(
+        EmptyVision(), chain_delay=0.0, store_back_delay=0.0,
+        max_skip_retries=3, skip2_fallback_timeout=60.0,
+    )
+    story2._reward_seen_at = time.monotonic() - 1.0  # chi qua 1s < 60s
+    story2._reward_skip_retries = 1
+    story2.ui_state = {"ad_rewarded": True, "at": time.monotonic()}
+    assert story2.decide(frame, ad) is None, "chua den gio timeout, khong bam fallback"
+    print("✓ fallback: bam goc phai co dinh sau timeout, cho neu du thoi gian")
+
+
 def check_store_back_limit() -> None:
     class EmptyVision:
         def match(self, frame, kind):
@@ -1281,6 +1332,7 @@ def main() -> int:
     check_ad_network_profiles()
     check_mintegral_double_close()
     check_reward_skip_chain_unlock()
+    check_reward_skip_fallback()
     check_store_back_limit()
     check_store_back_ui_close()
     check_no_fill_circuit_breaker()

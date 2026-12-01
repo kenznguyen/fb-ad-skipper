@@ -512,6 +512,10 @@ class StoryBlastStrategy(FlickJoyStrategy):
         self.max_store_back_retries = kwargs.pop("max_store_back_retries", 3)
         self.skip_retry_interval = kwargs.pop("skip_retry_interval", 10.0)
         self.max_skip_retries = kwargs.pop("max_skip_retries", 3)
+        # Thời gian chờ nút close góc phải xuất hiện trong dump sau skip 1.
+        # Nếu quá thời gian này mà ad_skip vẫn None (creative không lấy được
+        # view nut ">"), bot bam vung goc phai co dinh thay vi cho mai.
+        self.skip2_fallback_timeout = kwargs.pop("skip2_fallback_timeout", 15.0)
         self.auto_chain = kwargs.pop("auto_chain", True)
         self.chain_delay = kwargs.pop("chain_delay", self.CHAIN_DELAY)
         self.chain_cooldown = kwargs.pop("chain_cooldown", 90.0)
@@ -857,18 +861,41 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 self._reward_skip_retries == 1
                 and not self._store_seen
                 and not state.get("ad_cta")
-                and state.get("ad_skip")   # nút close góc phải phải thật sự hiện trong dump
                 and network.double_close_after_cta
                 and self._ready("flow", 3.0)
             ):
-                self._mark("flow")
-                self._reward_skip_retries = self.max_skip_retries
-                # Close #2 xong → cho phép task tiếp tục ngay, không khoá 90s.
-                self._chain_until = 0.0
-                self._chain_stage = 0
-                x, y, bw, bh = self._scaled_box(frame, bounds)
-                self._say(f"Close góc phải lần 2 để hiện CTA ({x},{y})")
-                return Action("tap", x, y, "flow", "close_after_store", bw, bh)
+                # Ưu tiên bấm nút close góc phải từ dump (ad_skip).
+                bounds = state.get("ad_skip")
+                if bounds:
+                    self._mark("flow")
+                    self._reward_skip_retries = self.max_skip_retries
+                    # Close #2 xong → cho phép task tiếp tục ngay, không khoá 90s.
+                    self._chain_until = 0.0
+                    self._chain_stage = 0
+                    x, y, bw, bh = self._scaled_box(frame, bounds)
+                    self._say(f"Close góc phải lần 2 ({x},{y})")
+                    return Action("tap", x, y, "flow", "close_after_store", bw, bh)
+
+                # Fallback: đã chờ quá skip2_fallback_timeout mà ad_skip vẫn
+                # không hiện trong dump (creative không lấy được view nút '>').
+                # Bấm vùng góc phải cố định thay vì chờ mãi.
+                if (
+                    self._reward_seen_at
+                    and now - self._reward_seen_at >= self.skip2_fallback_timeout
+                ):
+                    self._mark("flow")
+                    self._reward_skip_retries = self.max_skip_retries
+                    self._chain_until = 0.0
+                    self._chain_stage = 0
+                    x, y, bw, bh = self._scaled_box(frame, self.close_corner_fallback)
+                    self._say(
+                        f"Fallback close góc phải sau {self.skip2_fallback_timeout:.0f}s "
+                        f"({x},{y})"
+                    )
+                    return Action("tap", x, y, "flow", "close_after_store", bw, bh)
+
+                # Chưa đến giờ fallback và ad_skip chưa hiện → chờ.
+                return None
 
             # Bước 3: đã close 2 lần và CTA giữa playable hiện ra trong dump
             # → bấm CTA để vào CH Play. Chỉ bấm tối đa max_playable_cta_taps lần.
