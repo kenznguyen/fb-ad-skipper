@@ -848,14 +848,30 @@ class StoryBlastStrategy(FlickJoyStrategy):
                 self._say(f"QC đã thưởng → bấm skip/đóng ({x},{y})")
                 return Action("tap", x, y, "flow", "skip_after_reward", bw, bh)
 
-            # Mintegral: close góc phải lần 1 xong thì CTA giữa playable hiện
-            # ra để sang CH Play. Chỉ bấm CTA này SAU thưởng và có giới hạn,
-            # không bấm lặp như v11. Về lại QC (store → back) sẽ bấm close lần 2
-            # bằng bounds đã latch ở nhánh _store_seen phía trên.
+            # Bước 2: đã skip 1 lần nhưng CTA giữa playable chưa hiện ra
+            # (dump không có ad_cta) → bấm close góc phải lần 2 để CTA hiện ra.
             if (
                 self._reward_seen_at
-                and self._reward_skip_retries >= 1
+                and self._reward_skip_retries == 1
                 and not self._store_seen
+                and not state.get("ad_cta")
+                and bounds
+                and network.double_close_after_cta
+                and self._ready("flow", 3.0)
+            ):
+                self._mark("flow")
+                self._reward_skip_retries += 1
+                x, y, bw, bh = self._scaled_box(frame, bounds)
+                self._say(f"Close góc phải lần 2 để hiện CTA ({x},{y})")
+                return Action("tap", x, y, "flow", "close_after_store", bw, bh)
+
+            # Bước 3: đã close 2 lần và CTA giữa playable hiện ra trong dump
+            # → bấm CTA để vào CH Play. Chỉ bấm tối đa max_playable_cta_taps lần.
+            if (
+                self._reward_seen_at
+                and self._reward_skip_retries >= 2
+                and not self._store_seen
+                and state.get("ad_cta")
                 and network.double_close_after_cta
                 and self._cta_retries < network.max_playable_cta_taps
                 and self._ready("flow", 3.0)

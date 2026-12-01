@@ -686,6 +686,17 @@ def check_storyblast_ui_parser() -> None:
     )
     assert no_reward["ad_skip"] is None, no_reward
 
+    # Các biến thể text thưởng của Mintegral / mạng khác cũng được nhận.
+    for text in ("Rewarded!", "Reward received", "thành công", "success",
+                 "completed", "hoàn tất"):
+        rw = storyblast_ui_state(
+            f'<hierarchy><node text="{text}" bounds="[28,125][379,194]" />'
+            '<node content-desc="closeButton" clickable="true"'
+            ' bounds="[983,125][1052,194]" /></hierarchy>'
+        )
+        assert rw["ad_rewarded"] is True, (text, rw)
+        assert rw["ad_skip"] == (1017, 159, 69, 69), (text, rw)
+
     center_cta = storyblast_ui_state(
         '<hierarchy><node text="you have been rewarded" bounds="[28,125][379,194]" />'
         '<node text="Skip" clickable="true" bounds="[430,1100][650,1200]" /></hierarchy>',
@@ -754,11 +765,17 @@ def check_reward_skip() -> None:
     assert action is not None and action.reason == "skip_after_reward", action
     assert (action.x, action.y, action.w, action.h) == (406, 63, 27, 27), action
 
-    # Sau close lần 1: node close biến mất, CTA giữa playable (Install) được
-    # bấm tối đa 2 lần để sang CH Play. Không spam close góc phải vô hạn.
+    # Sau close lần 1: node close biến mất, cần bấm close góc phải lần 2 trước
+    # khi CTA giữa playable hiện ra. Không spam close góc phải vô hạn.
     story.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
+    close2 = story.decide(frame, fg)
+    assert close2 is not None and close2.reason == "close_after_store", close2
+    assert close2.stealth_kind == "flow", close2
+
+    story.ui_state["ad_cta"] = (216, 480, 40, 40)
     cta1 = story.decide(frame, fg)
     assert cta1 is not None and cta1.reason == "playable_cta", cta1
+
     assert story.decide(frame, fg) is None, "không spam CTA khi chưa sang CH Play"
     story.note_result(cta1, False)  # tap hỏng → retry 1 lần
     assert story.decide(frame, fg).reason == "playable_cta"
@@ -773,6 +790,11 @@ def check_reward_skip() -> None:
     first = lost.decide(frame, fg)
     assert first is not None and (first.x, first.y) == (406, 63), first
     lost.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
+    # Bước 2: CTA chưa hiện trong dump → close góc phải lần 2.
+    close2 = lost.decide(frame, fg)
+    assert close2 is not None and close2.reason == "close_after_store", close2
+    # Bước 3: CTA hiện ra trong dump → bấm CTA để vào CH Play.
+    lost.ui_state["ad_cta"] = (216, 480, 40, 40)
     assert lost.decide(frame, fg).reason == "playable_cta"
 
     # Dump quá cũ thì không bấm vào nút đã biến mất.
