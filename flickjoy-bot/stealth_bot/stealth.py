@@ -16,6 +16,9 @@ from typing import Dict
 class StealthConfig:
     tap_min_ms: int = 140
     tap_max_ms: int = 380
+    # Thời lượng hold nút (ms) ngẫu nhiên — tránh nhịp đều tăm khi bấm.
+    tap_hold_min_ms: int = 40
+    tap_hold_max_ms: int = 120
     claim_min_ms: int = 1_800
     claim_max_ms: int = 4_500
     # QC thưởng: tối thiểu 35s như bản game (tránh vòng lặp nhận thưởng).
@@ -87,6 +90,12 @@ class StealthPolicy:
         if not self.last_note_success:
             time.sleep(self.config.backoff_after_fail_ms / 1000.0)
             self.last_note_success = True
+
+    def hold_duration(self) -> float:
+        """Thời lượng hold nút (s) ngẫu nhiên theo stealth policy."""
+        return random.uniform(
+            self.config.tap_hold_min_ms, self.config.tap_hold_max_ms
+        ) / 1000.0
 
     def note(self, kind: str = "tap", success: bool = True) -> None:
         self.last_action_at[kind] = time.monotonic()

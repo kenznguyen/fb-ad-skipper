@@ -225,6 +225,13 @@ def check_size_aware_jitter() -> None:
     print("✓ jitter co theo nút nhỏ, vẫn ±8px với hành động thường")
 
 
+def check_tap_hold_duration() -> None:
+    policy = StealthPolicy(config=StealthConfig())
+    holds = [policy.hold_duration() for _ in range(50)]
+    assert all(0.04 <= h <= 0.12 for h in holds), holds[:5]
+    print("✓ stealth: thời lượng hold nút ngẫu nhiên trong khoảng 40-120ms")
+
+
 def check_cli_defaults() -> None:
     args = build_parser().parse_args([])
     assert args.claim_cooldown == 90.0, args.claim_cooldown
@@ -1138,6 +1145,7 @@ def main() -> int:
     check_vision_prepare()
     check_template_cache()
     check_size_aware_jitter()
+    check_tap_hold_duration()
     check_cli_defaults()
     check_stream_watchdog()
     check_ui_dump_worker()

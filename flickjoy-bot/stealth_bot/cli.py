@@ -549,7 +549,8 @@ def main(argv=None) -> int:
                 else:
                     policy.wait_for(action.stealth_kind)
                     x, y = policy.jitter(action.x, action.y, action.w, action.h)
-                    ok = client.tap(x, y) if not args.dry_run else True
+                    hold_ms = int(policy.hold_duration() * 1000) if not args.dry_run else 70
+                    ok = client.tap(x, y, hold_ms=hold_ms) if not args.dry_run else True
                     policy.note(action.stealth_kind, ok)
                     strategy.note_result(action, ok)
                     if args.debug and ok:
