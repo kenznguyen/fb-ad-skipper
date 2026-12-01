@@ -559,7 +559,7 @@ def main(argv=None) -> int:
                             frame,
                         )
                 if args.debug:
-                    st = strategy.ui_state or {}
+                    st = getattr(strategy, "ui_state", None) or {}
                     print(
                         f"[bot] UI-STATE sau action: keys={sorted(st.keys())} "
                         f"speed_menu_open={st.get('speed_menu_open')} "
