@@ -558,6 +558,17 @@ def main(argv=None) -> int:
                                          f"debug_{int(time.time())}.png"),
                             frame,
                         )
+                if args.debug:
+                    st = strategy.ui_state or {}
+                    print(
+                        f"[bot] UI-STATE sau action: keys={sorted(st.keys())} "
+                        f"speed_menu_open={st.get('speed_menu_open')} "
+                        f"speed_3x={st.get('speed_3x')} "
+                        f"speed_value={st.get('speed_value')} "
+                        f"gift_claim={st.get('gift_claim')} "
+                        f"ad_rewarded={st.get('ad_rewarded')} "
+                        f"ad_skip={st.get('ad_skip')} ad_cta={st.get('ad_cta')}"
+                    )
 
             time.sleep(args.interval)
     except KeyboardInterrupt:
