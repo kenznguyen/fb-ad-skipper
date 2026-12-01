@@ -342,6 +342,11 @@ class FlickJoyStrategy(BaseStrategy):
             # Giữ heuristic X sống trong suốt QC: nút đóng AppLovin thường chỉ
             # hiện sau khi hết video (>30s kể từ lúc bấm claim).
             self.ad_context_until = max(self.ad_context_until, now + 5.0)
+            if not self.ad_started_at:
+                self.ad_started_at = now
+            if now - self.ad_started_at > 120:
+                self.ad_started_at = 0.0
+                return Action(kind="restart", reason="ad_stuck")
 
         closes = self.vision.match(frame, "close")
         if now < self.ad_context_until:
