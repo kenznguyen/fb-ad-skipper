@@ -540,6 +540,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         # Tốc độ phát 3.0x: video kết thúc → popup thưởng tự mở, không cần
         # bấm vào hình hộp quà trên feed.
         self._speed_at = 0.0
+        self._speed_emitted = False
         self._chain_stage = 0          # 0 = chờ popup Hộp quà, 1 = chờ bấm Nhận thưởng
         self._chain_at = 0.0
         self._chain_due = 0.0
@@ -577,8 +578,13 @@ class StoryBlastStrategy(FlickJoyStrategy):
         if now - self._speed_at < 5.0:
             return None
         if state.get("speed_menu_open") and state.get("speed_3x"):
+            if self._speed_emitted:
+                # Đã chọn 3.0x xong → không re-tap nữa; re-tap sau khi dialog
+                # đóng có thể rơi vào vùng video và gây pause nhầm.
+                return None
             x, y, bw, bh = self._scaled_box(frame, state["speed_3x"])
             self._speed_at = now
+            self._speed_emitted = True
             self._mark("tap")
             self._say("chọn tốc độ phát 3.0x")
             return Action("tap", x, y, "tap", "speed_3x", bw, bh)
@@ -590,6 +596,7 @@ class StoryBlastStrategy(FlickJoyStrategy):
         if value and value != "3.0x" and settings and not state.get("speed_menu_open"):
             x, y, bw, bh = self._scaled_box(frame, settings)
             self._speed_at = now
+            self._speed_emitted = False
             self._mark("tap")
             self._say("mở Cài đặt tốc độ để chọn 3.0x")
             return Action("tap", x, y, "tap", "speed_settings", bw, bh)

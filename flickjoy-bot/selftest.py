@@ -390,6 +390,7 @@ def check_speed_setting() -> None:
     assert (settings.x, settings.y) == (381, 620), settings
 
     story._speed_at = time.monotonic() - 6.0
+    story._speed_emitted = False
     story.ui_state = {
         "clip_tab_ok": True, "timer_popup": False,
         "speed_menu_open": True, "speed_3x": (540, 1743, 71, 45),
@@ -398,6 +399,9 @@ def check_speed_setting() -> None:
     option = story.decide(frame, fg)
     assert option is not None and option.reason == "speed_3x", option
     assert (option.x, option.y) == (216, 697), option
+    # Sau khi đã chọn 3.0x, không được re-tap nữa.
+    story._speed_at = time.monotonic() - 6.0
+    assert story.decide(frame, fg) is None, "đã chọn 3.0x thì không re-tap"
 
     story._speed_at = time.monotonic() - 6.0
     story.ui_state = {
