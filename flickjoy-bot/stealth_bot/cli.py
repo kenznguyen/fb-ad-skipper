@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import sys
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -27,6 +28,27 @@ TARGET_TEMPLATES = {
 }
 
 
+class _TeeText:
+    """Ghi log ra console + file (đơn vị log tập trung của bot)."""
+
+    def __init__(self, *streams) -> None:
+        self.streams = streams
+
+    def write(self, text: str) -> int:
+        count = 0
+        for stream in self.streams:
+            count += stream.write(text)
+        return count
+
+    def flush(self) -> None:
+        for stream in self.streams:
+            stream.flush()
+
+
+_LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "stealth_bot.log")
+
+
+_BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 _BOUNDS_RE = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
 # Xóa file cũ trước khi dump và chỉ đọc khi dump vừa thành công: nếu dùng ';'
 # thì lỗi "could not get idle state" vẫn để lại XML của màn hình trước đó,
@@ -401,6 +423,10 @@ def main(argv=None) -> int:
         max_fps=args.fps,
     )
     print(f"[bot] target={args.target} adb={adb.serial or devices[0]}")
+    # Log tập trung: console + file.
+    _original_stdout = sys.stdout
+    _log_fh = open(LOG_PATH, "a", encoding="utf-8")
+    sys.stdout = _TeeText(sys.stdout, _log_fh)
     try:
         client.start()
         policy.screen = (client.width, client.height)
@@ -575,6 +601,9 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         print("\n[bot] dừng bởi người dùng")
     finally:
+        sys.stdout.flush()
+        _log_fh.close()
+        sys.stdout = _original_stdout
         if ui_worker is not None:
             ui_worker.stop()
         print(f"[bot] frames={client.frames_received}, đóng scrcpy…")
