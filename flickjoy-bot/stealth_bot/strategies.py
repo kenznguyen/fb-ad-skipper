@@ -802,6 +802,13 @@ class StoryBlastStrategy(FlickJoyStrategy):
                     self._store_seen = False
                     self._store_close_retries += 1
                     self._skip_retries = self.max_skip_retries
+                    if reward_flow:
+                        # Đóng QC lần cuối (sau CH Play → back → QC): kết thúc
+                        # chuỗi thưởng. Đánh dấu xong để các nhánh close/CTA dưới
+                        # không còn phản hồi lại cho tới reward mới (mỗi reward
+                        # mới sẽ reset qua claim / ad-end).
+                        self._reward_skip_retries = self.max_skip_retries
+                        self._reward_seen_at = 0.0
                     return Action(
                         "tap", close.x, close.y, "flow", "close_after_store",
                         close.w, close.h,

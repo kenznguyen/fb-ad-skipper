@@ -880,7 +880,17 @@ def check_mintegral_double_close() -> None:
     assert second is not None and second.reason == "close_after_store", second
     assert (second.x, second.y) == (406, 63), second
     assert second.stealth_kind == "flow", second
+
+    # Sau close lần 2 (kết thúc chuỗi thưởng sau thưởng): các cờ phải đánh dấu
+    # xong để KHÔN phản hồi lại với close/CTA khi state vẫn còn giữ thưởng.
+    assert story._reward_skip_retries == story.max_skip_retries, story._reward_skip_retries
+    assert story._reward_seen_at == 0.0, story._reward_seen_at
+    story.last_action_at["flow"] = time.monotonic() - 10.0
+    story.ui_state = {"ad_rewarded": False, "at": time.monotonic()}
+    story._store_seen = False
+    assert story.decide(frame, ad) is None, "sau close cuối không được re-emit close/CTA"
     print("✓ Mintegral: close góc phải → CH Play → back → close lại cùng tọa độ")
+    print("✓ sau close cuối: chuỗi thưởng kết thúc, không re-emit close/CTA")
 
 
 def check_store_back_limit() -> None:
