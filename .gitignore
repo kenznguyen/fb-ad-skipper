@@ -16,3 +16,4 @@ flickjoy-bot/debug_*.png
 # Runtime files của StoryBlast Shizuku bot
 storyblast_shizuku/storyblast_shizuku.log
 storyblast_shizuku/dumps/
+storyblast_shizuku/logcat/

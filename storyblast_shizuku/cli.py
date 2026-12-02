@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -18,6 +19,7 @@ UI_DUMP_PATH = "/sdcard/stealth_sb_ui.xml"
 UI_DUMP_TIMEOUT = 45
 UI_DUMP_INTERVAL = 0.5
 LOG_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "storyblast_shizuku.log")
+LOGCAT_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "logcat")
 
 
 class _TeeText:
@@ -80,6 +82,101 @@ class UiDumpWorker:
             return self._xml, self._at, self._seq
 
 
+class LogcatCaptureWorker:
+    """Capture logcat theo PID StoryBlast để phân tích sau mỗi phiên chạy."""
+
+    def __init__(self, package: str, out_dir: str = LOGCAT_DIR, interval: float = 5.0):
+        self.package = package
+        self.out_dir = out_dir
+        self.interval = interval
+        self._stop = threading.Event()
+        self._thread = None
+        self._proc = None
+        self._fh = None
+        self.path = ""
+
+    def start(self):
+        os.makedirs(self.out_dir, exist_ok=True)
+        ts = time.strftime("%Y%m%d-%H%M%S")
+        self.path = os.path.join(self.out_dir, f"run_{ts}.log")
+        self._fh = open(self.path, "ab", buffering=0)
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+        print(f"[bot] logcat capture={self.path}")
+
+    def stop(self):
+        self._stop.set()
+        self._kill_proc()
+        if self._thread is not None:
+            self._thread.join(timeout=2.0)
+        if self._fh:
+            try:
+                self._fh.flush()
+                self._fh.close()
+            except Exception:
+                pass
+            self._fh = None
+
+    def _pid(self) -> str:
+        try:
+            r = subprocess.run(
+                ["rish", "-c", f"pidof -s {self.package}"],
+                capture_output=True, text=True, timeout=10, errors="ignore",
+            )
+            return (r.stdout or "").strip().splitlines()[0].strip()
+        except Exception:
+            return ""
+
+    def _kill_proc(self):
+        proc = self._proc
+        self._proc = None
+        if not proc:
+            return
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except Exception:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+
+    def _run(self):
+        last_pid = ""
+        while not self._stop.is_set():
+            pid = self._pid()
+            if not pid:
+                self._kill_proc()
+                last_pid = ""
+                self._stop.wait(self.interval)
+                continue
+            if pid != last_pid or self._proc is None or self._proc.poll() is not None:
+                self._kill_proc()
+                last_pid = pid
+                try:
+                    self._proc = subprocess.Popen(
+                        ["rish", "-c", f"logcat -v threadtime --pid={pid}"],
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.STDOUT,
+                    )
+                except Exception:
+                    self._proc = None
+                    self._stop.wait(self.interval)
+                    continue
+            proc = self._proc
+            if proc and proc.stdout:
+                try:
+                    line = proc.stdout.readline()
+                    if line and self._fh:
+                        self._fh.write(line)
+                    elif not line:
+                        self._stop.wait(0.2)
+                except Exception:
+                    self._stop.wait(0.2)
+            else:
+                self._stop.wait(self.interval)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(description="StoryBlast bot via Shizuku")
     parser.add_argument("--serial", default=None, help="ignored, for compat")
@@ -96,6 +193,7 @@ def build_parser():
     parser.add_argument("--claim-cooldown", type=float, default=90.0)
     parser.add_argument("--no-fill-limit", type=int, default=3)
     parser.add_argument("--no-fill-long-backoff", type=float, default=300.0)
+    parser.add_argument("--capture-logcat", action="store_true", help="ghi logcat theo PID StoryBlast vào storyblast_shizuku/logcat/")
     parser.add_argument("--restore-focus", action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument("--restore-component", default="ai.antigem/.MainActivity")
     return parser
@@ -153,6 +251,11 @@ def _run(args) -> int:
     ui_worker = UiDumpWorker(control)
     ui_worker.start()
 
+    logcat_worker = None
+    if getattr(args, "capture_logcat", False):
+        logcat_worker = LogcatCaptureWorker(PACKAGES["storyblast"])
+        logcat_worker.start()
+
     started = time.monotonic()
     last_ui_seq = 0
     foreground = ""
@@ -199,10 +302,17 @@ def _run(args) -> int:
                 elif action.reason == "gift_claim":
                     source = f" bounds=[{action.x - action.w//2},{action.y - action.h//2}][{action.x + action.w//2},{action.y + action.h//2}]"
 
+                dump_age = int(time.monotonic() - float(st.get("at", time.monotonic())))
+                net = getattr(strategy, "_network", None)
+                net_name = net.name if net else "unknown"
+                fg_short = (foreground or "").splitlines()[0][:60]
                 print(
                     f"[bot] {time.strftime('%H:%M:%S')} ACTION {action.kind} "
                     f"({action.x},{action.y}) wh=({action.w},{action.h}) "
-                    f"{action.reason} stealth={action.stealth_kind}{source}"
+                    f"{action.reason} stealth={action.stealth_kind} "
+                    f"net={net_name} rewarded={bool(st.get('ad_rewarded'))} "
+                    f"ad_skip={bool(st.get('ad_skip'))} ad_cta={bool(st.get('ad_cta'))} "
+                    f"dump_age={dump_age}s fg={fg_short!r}{source}"
                 )
 
                 if action.reason in ("skip_after_reward", "close_after_store", "playable_cta", "gift_claim"):
@@ -239,11 +349,27 @@ def _run(args) -> int:
                     policy.note(action.stealth_kind, ok)
                     strategy.note_result(action, ok)
 
+            pending_dump = getattr(strategy, "_pending_event_dump", None)
+            if pending_dump:
+                strategy._pending_event_dump = None
+                dump_dir = os.path.join(os.path.dirname(LOG_PATH), "dumps")
+                os.makedirs(dump_dir, exist_ok=True)
+                ts = int(time.time() * 1000)
+                name = f"{ts}_{pending_dump}.xml"
+                try:
+                    with open(os.path.join(dump_dir, name), "w", encoding="utf-8") as fh:
+                        fh.write(last_xml or "")
+                    print(f"[bot] event_dump={pending_dump} dump={os.path.join(dump_dir, name)}")
+                except Exception as exc:
+                    print(f"[bot] không lưu event dump: {exc}")
+
             time.sleep(0.2)
     except KeyboardInterrupt:
         print("\n[bot] dừng bởi người dùng")
     finally:
         ui_worker.stop()
+        if logcat_worker is not None:
+            logcat_worker.stop()
         if args.restore_focus and not args.dry_run:
             _restore_focus(control, args.restore_component)
     return 0

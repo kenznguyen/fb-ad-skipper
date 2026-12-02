@@ -55,7 +55,12 @@ BIGO_PROFILE = AdNetworkProfile(
     activity_keys=("sg.bigo.ads", "Bigo"),
     max_close_attempts=3,
 )
-AD_NETWORKS = (APPLOVIN_PROFILE, MINTEGRAL_PROFILE, PANGLE_PROFILE, BIGO_PROFILE)
+TOPON_PROFILE = AdNetworkProfile(
+    "topon",
+    activity_keys=("ATPortraitTranslucentActivity", "ATRewardVideoActivity", "smartdigimkt", "secmtp"),
+    max_close_attempts=3,
+)
+AD_NETWORKS = (APPLOVIN_PROFILE, MINTEGRAL_PROFILE, PANGLE_PROFILE, BIGO_PROFILE, TOPON_PROFILE)
 
 PASSIVE_AD_ACTIVITIES = (
     "AppLovinFullscreenActivity",
@@ -63,8 +68,16 @@ PASSIVE_AD_ACTIVITIES = (
     "MBRewardVideoActivity",
     "TTRewardVideoActivity",
     "TTRewardExpressVideoActivity",
+    "TTFullScreenVideoActivity",
     "TTFullScreenExpressVideoActivity",
+    "TTInterstitialActivity",
+    "TTInterstitialExpressActivity",
+    "TTAdActivity",
     "ATRewardVideoActivity",
+    "ATPortraitTranslucentActivity",
+    "RewardExitConfirmDialogActivity",
+    "smartdigimkt",
+    "secmtp",
     "VungleActivity",
     "InneractiveFullscreenAdActivity",
     "InMobiAdActivity",
@@ -89,6 +102,7 @@ class StoryBlastStrategy:
         "TTLandingPageActivity",
         "TTPlayableLandingPageActivity",
         "TTWebsiteActivity",
+        "TTAppOpenAdActivity",
         "WebLandPageActivity",
         "AppLovinWebViewActivity",
         "sg.bigo.ads.controller.form.AdFormActivity",
@@ -155,6 +169,7 @@ class StoryBlastStrategy:
         self.no_fill_until = 0.0
         self.no_fill_streak = 0
         self.claim_enabled = not self.auto_chain
+        self._pending_event_dump = None
 
         self.close_corner_fallback = self._ref_box(self.CLOSE_CORNER_FALLBACK)
         self.cta_fallback_box = self._ref_box(self.CTA_FALLBACK_BOX)
@@ -324,11 +339,13 @@ class StoryBlastStrategy:
                 return None
 
             if state.get("ad_rewarded") and self._reward_skip_retries < 2:
+                if not self._reward_seen_at:
+                    self._pending_event_dump = "reward_detected"
                 self._reward_seen_at = now
                 fresh = state.get("ad_skip")
                 if fresh and now - float(state.get("at", now)) <= self.chain_stage_timeout:
                     self._reward_skip_box = fresh
-                self._say_once("reward_seen", "QC báo đã thưởng → tìm nút skip") if hasattr(self, "_say_once") else self._say("QC báo đã thưởng → tìm nút skip")
+                self._say_once("reward_seen", "QC báo đã thưởng → tìm nút skip")
 
             bounds = self._reward_close_bounds(state, now)
             if (
@@ -378,6 +395,7 @@ class StoryBlastStrategy:
                     self._chain_until = 0.0
                     self._chain_stage = 0
                     x, y, bw, bh = self.close_corner_fallback
+                    self._pending_event_dump = "skip2_fallback"
                     self._say(
                         f"Fallback close góc phải sau {self.skip2_fallback_timeout:.0f}s "
                         f"({x},{y}) net={network.name} ad_cta={has_cta}"
