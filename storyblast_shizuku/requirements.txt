@@ -1,0 +1,3 @@
+# Bot chạy trực tiếp trên điện thoại, dùng Shizuku (rish) điều khiển.
+# Cần cài Shizuku app và cấp quyền cho AntiGem.
+# Không cần scrcpy/ffmpeg/uiautomator2.

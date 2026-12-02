@@ -12,3 +12,7 @@ __pycache__/
 
 # Ảnh debug của bot Python (ghi mỗi lần bấm khi bật --debug)
 flickjoy-bot/debug_*.png
+
+# Runtime files của StoryBlast Shizuku bot
+storyblast_shizuku/storyblast_shizuku.log
+storyblast_shizuku/dumps/

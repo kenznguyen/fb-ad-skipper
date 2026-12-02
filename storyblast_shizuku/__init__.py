@@ -1,0 +1,1 @@
+"""StoryBlast bot dùng Shizuku (rish) điều khiển, không dùng scrcpy."""
