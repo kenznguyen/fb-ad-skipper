@@ -12,4 +12,7 @@
     <string name="last_skip_time">Lần cuối: %s</string>
     <string name="never">Chưa có</string>
     <string name="package_not_found">Chú ý: Không tìm thấy Orb Quest, Crystal Blast hoặc Buble Crush trên thiết bị. Hãy kiểm tra lại tên package trong cài đặt.</string>
+    <string name="log_skipped_lucky_bag">Bỏ qua popup Lucky Bag (túi may mắn)</string>
+    <string name="log_no_energy">⚡ Đã hết năng lượng hoặc nhận đủ thưởng hôm nay — dừng bot đến ngày mai</string>
+    <string name="log_skipped_type">Đã bỏ qua QC [%s] #%d</string>
 </resources>

@@ -103,6 +103,31 @@ object AdDetector {
     )
 
     /**
+     * Text gợi ý popup "Lucky Bag" (túi may mắn) — khi thấy đây, KHÔNG được bấm nhận.
+     */
+    private val LUCKY_BAG_TEXTS = listOf(
+        "lucky bag", "túi may mắn", "surprise lucky bag", "luckybag",
+        "limited-time surprise lucky bag", "click lucky bag"
+    )
+
+    /**
+     * Text gợi ý hết năng lượng / đạt hạn mức thưởng hôm nay.
+     */
+    private val NO_ENERGY_TEXTS = listOf(
+        "all daily rewards earned", "đã nhận đủ thưởng hôm nay",
+        "today's rewards are all claimed", "return tomorrow",
+        "quay lại ngày mai", "you've hit the daily limit. try again tomorrow",
+        "hết năng lượng để nhận thưởng", "no energy to claim reward"
+    )
+
+    /**
+     * Phân loại loại quảng cáo để thống kê riêng.
+     */
+    enum class AdType {
+        REWARDED, INTERSTITIAL, BANNER, APP_OPEN, SPLASH, UNKNOWN
+    }
+
+    /**
      * Text chỉ coi là nút đóng khi đang ở cửa sổ quảng cáo
      * (tránh bấm nhầm "Tiếp tục" trên màn hình game).
      * Bao gồm cả các biến thể popup "giữ chừng xem quảng cáo".
@@ -136,7 +161,14 @@ object AdDetector {
         // MBridge/Mintegral
         "mbridge_video_close", "mbridge_close",
         // SmartDigiMkt
-        "close_iv", "close_iv_view", "iv_close", "btn_close"
+        "close_iv", "close_iv_view", "iv_close", "btn_close",
+        // Bigo Ads
+        "sg.bigo.ads:id/close_button",
+        // Tramini
+        "com.tramini.plugin:id/close_btn",
+        // ByteDance/Pangle (reward/interstitial)
+        "com.bytedance.sdk.openadsdk:id/tt_video_close",
+        "com.bytedance.sdk.openadsdk:id/tt_close_btn"
     )
 
     /**
@@ -150,6 +182,8 @@ object AdDetector {
         "anythink", "weblandpage",
         "inmobi", "startapp", "tapjoy", "mopub", "fyber", "smaato",
         "baidu.mobads", "qq.e", "kwad", "kuaishou", "gdt",
+        "bigo", "sg.bigo.ads", "inneractive",
+        "com.smartdigimkt", "com.tramini",
         // ByteDance/Pangle dùng id dạng tt_video_*, tt_reward_*
         "tt_video", "tt_reward", "tt_ad_", "tt_playable", "reward_express"
     )
@@ -177,8 +211,11 @@ object AdDetector {
         "com.startapp",
         "com.tapjoy",
         "com.fyber",
+        "com.fyber.inneractive",
         "com.smaato",
         "com.mopub",
+        "sg.bigo.ads",
+        "com.smartdigimkt", "com.tramini",
         "rewardvideo", "rewardedvideo", "interstitial",
         "fullscreenad", "expressvideo", "ttreward", "adactivity"
     )
@@ -803,5 +840,73 @@ object AdDetector {
         }
 
         return visit(rootNode, 0)
+    }
+
+    /**
+     * Phát hiện popup "Lucky Bag" (túi may mắn) — khi thấy này, KHÔNG bấm nhận.
+     */
+    fun isLuckyBagPopup(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+        for (kw in LUCKY_BAG_TEXTS) {
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(kw)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (nodes.any { it.isVisibleToUser }) return true
+        }
+        return false
+    }
+
+    /**
+     * Phát hiện hết năng lượng / đạt hạn mức thưởng hôm nay.
+     */
+    fun hasNoEnergy(rootNode: AccessibilityNodeInfo?): Boolean {
+        if (rootNode == null) return false
+        for (kw in NO_ENERGY_TEXTS) {
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(kw)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (nodes.any { it.isVisibleToUser }) return true
+        }
+        return false
+    }
+
+    /**
+     * Phân loại loại quảng cáo dựa trên text, content-desc, package, window class.
+     */
+    fun detectAdType(
+        pkg: String,
+        className: String?,
+        rootNode: AccessibilityNodeInfo?
+    ): AdType {
+        val p = pkg.lowercase()
+        val c = className?.lowercase() ?: ""
+
+        // Rewarded video
+        val rewardTexts = listOf("reward", "thưởng", "rewarded", "xem video nhận")
+        if (rootNode != null) {
+            for (kw in rewardTexts) {
+                val nodes = try {
+                    rootNode.findAccessibilityNodeInfosByText(kw)
+                } catch (_: Exception) {
+                    emptyList()
+                }
+                if (nodes.any { it.isVisibleToUser }) return AdType.REWARDED
+            }
+        }
+        if (c.contains("rewarded") || c.contains("rewardvideo") || c.contains("reward_video")) {
+            return AdType.REWARDED
+        }
+        if (c.contains("interstitial")) return AdType.INTERSTITIAL
+        if (c.contains("banner")) return AdType.BANNER
+        if (c.contains("appopen") || c.contains("app_open")) return AdType.APP_OPEN
+        if (c.contains("splash")) return AdType.SPLASH
+        if (p.contains("bigo") || p.contains("smartdigimkt") || p.contains("tramini")) {
+            return AdType.INTERSTITIAL
+        }
+        return AdType.UNKNOWN
     }
 }

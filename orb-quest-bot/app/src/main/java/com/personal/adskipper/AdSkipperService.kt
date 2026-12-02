@@ -254,6 +254,8 @@ class AdSkipperService : AccessibilityService() {
     private var restartTargetPackage: String? = null
     private val STUCK_TIMEOUT_MS = 2 * 60 * 1000L
 
+    // Khi hết năng lượng / đạt hạn mức thưởng hôm nay: chờ đến nửa đêm (0:00).
+
     // Chỉ tăng bộ đếm khi quảng cáo thực sự biến mất sau lần bấm đóng.
     private var pendingAdCloseTime = 0L
     private var pendingAdPackage: String? = null
@@ -263,8 +265,30 @@ class AdSkipperService : AccessibilityService() {
 
     private var nextDenyAllowedAt = 0L
 
+    // Thống kê số quảng cáo đã bỏ qua theo từng loại.
+    private val skipCountByType = mutableMapOf<AdDetector.AdType, Int>(
+        AdDetector.AdType.REWARDED to 0,
+        AdDetector.AdType.INTERSTITIAL to 0,
+        AdDetector.AdType.BANNER to 0,
+        AdDetector.AdType.APP_OPEN to 0,
+        AdDetector.AdType.SPLASH to 0,
+        AdDetector.AdType.UNKNOWN to 0
+    )
+
     private fun markDeny(now: Long = System.currentTimeMillis()) {
         nextDenyAllowedAt = now + nextDenyGap()
+    }
+
+    /** Mili giây từ `now` đến 0:00 ngày hôm sau (đồng hồ địa phương). */
+    private fun millisUntilNextMidnight(now: Long): Long {
+        val cal = java.util.Calendar.getInstance()
+        cal.timeInMillis = now
+        cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0)
+        cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0)
+        cal.set(java.util.Calendar.MILLISECOND, 0)
+        return cal.timeInMillis - now
     }
 
     // Phát hiện vòng lặp "từ chối hộp thoại / quay lại game" liên tục do quảng cáo.
@@ -1067,18 +1091,34 @@ class AdSkipperService : AccessibilityService() {
             lastAdStartTime = 0L
             rewardWaitSeconds = 0L
             rewardWaitUntil = 0L
-            confirmAdSkipped(now)
+            val adType = AdDetector.detectAdType(pkg, windowClass, root)
+            confirmAdSkipped(now, adType)
         }
 
         // Đang trong quảng cáo có đồng hồ "x s left to rewarded":
         // KHÔNG bấm gì (đặc biệt "Continue" trong hộp "Confirm to close?").
         if (adWindow && rewardWaitSeconds > 0 && now < rewardWaitUntil) return
 
+        // Bỏ qua hoàn toàn hệ thống Lucky Bag (túi may mắn) — không bấm nhận.
+        if (adWindow && AdDetector.isLuckyBagPopup(root)) {
+            Log.d(TAG, getString(R.string.log_skipped_lucky_bag))
+            return
+        }
+
+        // Kiểm tra hết năng lượng / đạt hạn mức thưởng hôm nay.
+        if (AdDetector.hasNoEnergy(root)) {
+            Log.i(TAG, getString(R.string.log_no_energy))
+            gamePhase = GamePhase.IDLE
+            resumeBallTapTime = now + millisUntilNextMidnight(now)
+            return
+        }
+
         // 1) Popup nhận thưởng / nút Nhận
         val claimButton = AdDetector.findClaimButton(root)
         // Luôn cần tiêu đề thưởng để tránh bấm nhầm nút "Yêu cầu"/"Nhận" ngoài popup.
         if (claimButton != null && now >= nextClaimAllowedAt &&
-            AdDetector.hasRewardTitle(root)
+            AdDetector.hasRewardTitle(root) &&
+            !AdDetector.isLuckyBagPopup(root)
         ) {
             if (canClick(now)) {
                 if (performReliableClickOnNode(claimButton)) {
@@ -1628,6 +1668,9 @@ class AdSkipperService : AccessibilityService() {
     private fun handleOpenAppDialog(root: AccessibilityNodeInfo): Boolean {
         if (restartingGame) return false
         if (!isGameSessionLive()) return false
+        // Không đụng vào hộp thoại license/bản quyền của Pairip (com.pairip).
+        val pkg = try { root.packageName?.toString() } catch (_: Exception) { null }
+        if (pkg != null && pkg.startsWith("com.pairip")) return false
         val now = System.currentTimeMillis()
         // Không tự từ chối hộp thoại hệ thống khi không có ngữ cảnh QC đáng tin.
         // Đây có thể là quyết định của người dùng (cài app, mở link...).
@@ -1775,7 +1818,7 @@ class AdSkipperService : AccessibilityService() {
     }
 
     /** Gọi khi không còn dấu hiệu quảng cáo — quảng cáo đã thực sự đóng. */
-    private fun confirmAdSkipped(now: Long) {
+    private fun confirmAdSkipped(now: Long, adType: AdDetector.AdType) {
         if (pendingAdCloseTime <= 0 || now - pendingAdCloseTime < AD_CLOSE_CONFIRM_DELAY_MS) return
 
         val packageName = pendingAdPackage ?: lastTrackedApp
@@ -1784,9 +1827,21 @@ class AdSkipperService : AccessibilityService() {
         pendingAdPackage = null
         pendingAdClass = null
 
+        // Cập nhật thống kê theo loại quảng cáo.
+        val typeCount = skipCountByType[adType] ?: 0
+        skipCountByType[adType] = typeCount + 1
+
         val totalCount = prefs.getInt(KEY_SKIP_COUNT, 0) + 1
         val timeStr = SimpleDateFormat("HH:mm:ss", Locale.getDefault()).format(Date())
-        val logLine = "[$timeStr] Đã bỏ qua QC #$totalCount"
+        val typeLabel = when (adType) {
+            AdDetector.AdType.REWARDED -> "rewarded"
+            AdDetector.AdType.INTERSTITIAL -> "interstitial"
+            AdDetector.AdType.BANNER -> "banner"
+            AdDetector.AdType.APP_OPEN -> "app-open"
+            AdDetector.AdType.SPLASH -> "splash"
+            AdDetector.AdType.UNKNOWN -> "unknown"
+        }
+        val logLine = "[$timeStr] " + getString(R.string.log_skipped_type, typeLabel, totalCount)
 
         prefs.edit()
             .putInt(KEY_SKIP_COUNT, totalCount)
@@ -1794,7 +1849,7 @@ class AdSkipperService : AccessibilityService() {
             .apply()
 
         appendLog(logLine)
-        Log.i(TAG, "$logLine (pkg=$packageName, class=$className)")
+        Log.i(TAG, "$logLine (pkg=$packageName, class=$className, type=$typeLabel)")
         sendBroadcastUpdate(logLine)
     }
 
