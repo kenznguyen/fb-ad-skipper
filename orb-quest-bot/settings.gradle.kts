@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "OrbQuestAdSkipper"
 include(":app")
-include(":stealth")
+include(":ad-detection")

@@ -103,11 +103,19 @@ object AdDetector {
     )
 
     /**
-     * Text gợi ý popup "Lucky Bag" (túi may mắn) — khi thấy đây, KHÔNG được bấm nhận.
+     * Text gợi ý popup "Lucky Bag" (túi may mắn).
      */
     private val LUCKY_BAG_TEXTS = listOf(
         "lucky bag", "túi may mắn", "surprise lucky bag", "luckybag",
         "limited-time surprise lucky bag", "click lucky bag"
+    )
+
+    /**
+     * Nút nhận thưởng trên popup Lucky Bag Smartdigimkt.
+     */
+    private val LUCKY_BAG_CLAIM_TEXTS = listOf(
+        "nhận thưởng lucky bag", "nhận thưởng", "nhận quà", "nhận", "nhận ngay",
+        "lucky bag", "claim", "claim reward", "receive", "get reward"
     )
 
     /**
@@ -236,7 +244,9 @@ object AdDetector {
         "nhận", "nhận thêm", "nhận quà", "nhận thưởng", "nhận ngay",
         "nhận +", "nhận miễn phí", "yêu cầu", "xem video",
         "claim", "claim reward", "collect", "collect reward",
-        "receive", "get reward", "watch video"
+        "receive", "get reward", "watch video",
+        // Khôi phục claim Lucky Bag (túi may mắn)
+        "lucky bag", "click lucky bag", "túi may mắn"
     )
 
     private val REWARD_TITLE_KEYWORDS = listOf(
@@ -245,7 +255,9 @@ object AdDetector {
         // Các dạng popup của Bubble Crush / game khác
         "hoàn thành", "vượt qua", "đạt được", "nhận được", "quà tặng",
         "mở khóa", "tăng cấp", "chiến thắng", "thành công",
-        "reward", "bonus", "congratulations", "level up", "you win", "great job"
+        "reward", "bonus", "congratulations", "level up", "you win", "great job",
+        // Khôi phục claim Lucky Bag
+        "lucky bag", "túi may mắn", "surprise lucky bag", "limited-time surprise lucky bag"
     )
 
     private fun normalize(raw: String?): String = raw?.trim()?.lowercase() ?: ""
@@ -843,7 +855,7 @@ object AdDetector {
     }
 
     /**
-     * Phát hiện popup "Lucky Bag" (túi may mắn) — khi thấy này, KHÔNG bấm nhận.
+     * Phát hiện popup "Lucky Bag" (túi may mắn).
      */
     fun isLuckyBagPopup(rootNode: AccessibilityNodeInfo?): Boolean {
         if (rootNode == null) return false
@@ -856,6 +868,62 @@ object AdDetector {
             if (nodes.any { it.isVisibleToUser }) return true
         }
         return false
+    }
+
+    /**
+     * Popup Lucky Bag từ Smartdigimkt (`com.smartdigimkt`, myoffer/lucky_bag...).
+     */
+    fun isSmartdigimktPopup(pkg: String, className: String?, rootNode: AccessibilityNodeInfo?): Boolean {
+        val p = pkg.lowercase()
+        val c = className?.lowercase() ?: ""
+        val smart = p.contains("com.smartdigimkt") || p.contains("com.tramini") ||
+            c.contains("com.smartdigimkt") || c.contains("com.tramini") ||
+            c.contains("sdm") || c.contains("myoffer")
+        return smart || isLuckyBagPopup(rootNode)
+    }
+
+    /**
+     * Tìm nút "Nhận thưởng Lucky Bag" / "nhận thưởng" tương ứng trên popup Lucky Bag.
+     */
+    fun findLuckyBagClaimButton(rootNode: AccessibilityNodeInfo?): AccessibilityNodeInfo? {
+        if (rootNode == null) return null
+        if (!isLuckyBagPopup(rootNode)) return null
+        for (text in LUCKY_BAG_CLAIM_TEXTS) {
+            val nodes = try {
+                rootNode.findAccessibilityNodeInfosByText(text)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            val match = nodes.firstOrNull {
+                (it.isVisibleToUser && it.isClickable && isLuckyBagClaimText(it.text?.toString())) ||
+                    (it.isVisibleToUser && it.isClickable && isLuckyBagClaimText(it.contentDescription?.toString()))
+            }
+            if (match != null) return match
+        }
+        // Fallback: duyệt cây, tìm node bấm được khớp text nhận thưởng trên popup Lucky Bag
+        return findLuckyBagClaimRecursive(rootNode, depth = 0)
+    }
+
+    private fun findLuckyBagClaimRecursive(node: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+        if (depth > 15) return null
+        if (node.isVisibleToUser && node.isClickable &&
+            (isLuckyBagClaimText(node.text?.toString()) || isLuckyBagClaimText(node.contentDescription?.toString()))
+        ) return node
+        for (i in 0 until node.childCount) {
+            val child = node.getChild(i) ?: continue
+            val result = findLuckyBagClaimRecursive(child, depth + 1)
+            if (result != null) return result
+        }
+        return null
+    }
+
+    private fun isLuckyBagClaimText(raw: String?): Boolean {
+        val t = normalize(raw)
+        if (t.isEmpty()) return false
+        return LUCKY_BAG_CLAIM_TEXTS.any { k ->
+            val key = k.lowercase()
+            t == key || t.startsWith("$key ") || t.startsWith("$key+") || t.startsWith("$key -")
+        }
     }
 
     /**

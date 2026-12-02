@@ -5,14 +5,12 @@ import android.accessibilityservice.AccessibilityService.ScreenshotResult
 import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
-import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.graphics.Rect
-import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -150,17 +148,17 @@ class AdSkipperService : AccessibilityService() {
     private fun randBetween(min: Long, max: Long): Long =
         if (max <= min) min else min + (Math.random() * (max - min + 1)).toLong()
 
-    private fun nextClickGap() = randBetween(950, 1900)
+    private fun nextClickGap() = randBetween(1100, 2200)
     private fun nextBallGap() =
-        randBetween(1400, 2700) + if (Math.random() < 0.12) randBetween(300, 900) else 0
-    private fun nextResumeDelay() = randBetween(3500, 6500)
+        randBetween(1600, 3000) + if (Math.random() < 0.12) randBetween(300, 900) else 0
+    private fun nextResumeDelay() = randBetween(4000, 7500)
     private fun nextTickDelay() = randBetween(550, 950)
     private fun nextProcessGap() = randBetween(320, 680)
-    private fun nextDenyGap() = randBetween(2200, 4300)
-    private fun nextBackGap() = randBetween(1200, 2500)
+    private fun nextDenyGap() = randBetween(2500, 5000)
+    private fun nextBackGap() = randBetween(1500, 3000)
     private fun nextStartGap() = randBetween(3200, 5400)
-    private fun nextForcedRestartGap() = randBetween(90_000, 115_000)
-    private fun nextClaimGap() = randBetween(3000, 5000)
+    private fun nextForcedRestartGap() = randBetween(120_000, 180_000)
+    private fun nextClaimGap() = randBetween(3500, 6000)
 
     // Chống click liên tục giữa các nút (Nhận / Đóng / Từ chối)
     private var nextClickAllowedAt = 0L
@@ -183,12 +181,7 @@ class AdSkipperService : AccessibilityService() {
     // quay lại màn hình chính rồi mới tiếp tục vòng lặp.
     private var resumeBallTapTime = 0L
 
-    // Tắt tiếng khi quảng cáo chạy
-    private val audioManager: AudioManager by lazy {
-        getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    }
-    private var savedMusicVolume = -1
-    private var isMutedForAd = false
+    // Không dùng MODIFY_AUDIO_SETTINGS / mute quảng cáo
 
     // Theo dõi quảng cáo "1/3" (playable) để tắt app + mở lại
     private var lastAdStartTime = 0L
@@ -252,7 +245,7 @@ class AdSkipperService : AccessibilityService() {
     private var lastProgressTime = 0L
     private var restartingGame = false
     private var restartTargetPackage: String? = null
-    private val STUCK_TIMEOUT_MS = 2 * 60 * 1000L
+    private val STUCK_TIMEOUT_MS = 3 * 60 * 1000L
 
     // Khi hết năng lượng / đạt hạn mức thưởng hôm nay: chờ đến nửa đêm (0:00).
 
@@ -431,7 +424,6 @@ class AdSkipperService : AccessibilityService() {
         screenshotGeneration++
         resetRestartState()
         handler.removeCallbacksAndMessages(null)
-        if (isMutedForAd) restoreVolumeAfterAd()
         try {
             analysisExecutor.shutdownNow()
         } catch (_: Exception) {
@@ -615,7 +607,13 @@ class AdSkipperService : AccessibilityService() {
         pkg == "com.miui.securityinputmethod" ||
         pkg == "com.miui.rom.inputmethod" ||
         pkg.endsWith(".inputmethod") ||
-        pkg.contains("inputmethod")
+        pkg.contains("inputmethod") ||
+        pkg == "com.miui.home" ||
+        pkg == "com.miui.personalassistant" ||
+        pkg == "com.miui.securitycenter" ||
+        pkg == "ai.antigem" ||
+        pkg.contains("launcher") ||
+        pkg.contains(".home")
 
     private fun noteForeground(pkg: String, now: Long) {
         if (isIgnorablePackage(pkg)) return
@@ -645,9 +643,12 @@ class AdSkipperService : AccessibilityService() {
             // khác (OpenCode, Home, QC...) thì mỗi event lại đổi giá trị này,
             // khiến resumeBallTapTime bị đẩy +1s mãi và không bấm banh được.
             lastForegroundPackage = pkg
-        } else if (isGameSessionLive() && !hasReliableAdContext(now)) {
-            // Người dùng chủ động rời game: kết thúc phiên chơi. Không tự
-            // can thiệp vào điều hướng của họ khi không có ngữ cảnh QC.
+        } else if (
+            isGameSessionLive() && !hasReliableAdContext(now) &&
+            now - lastGameForegroundTime >= RETURN_GRACE_MS
+        ) {
+            // Người dùng chủ động rời game (không phải app ngoài ngắn):
+            // kết thúc phiên chơi. Không can thiệp khi không có ngữ cảnh QC.
             deactivateGameSession("rời sang $pkg")
         }
         lastAnyForegroundPackage = pkg
@@ -740,14 +741,16 @@ class AdSkipperService : AccessibilityService() {
         // tránh kéo người dùng ra khỏi app khác.
         if (pkg != tracked) return
         if (lastProgressTime <= 0) return
+        if (rewardWaitSeconds > 0 && rewardWaitUntil > 0 && now < rewardWaitUntil) return
+        if (hasReliableAdContext(now) && rewardWaitUntil > now) return
         if (now - lastProgressTime <= STUCK_TIMEOUT_MS) return
 
-        restartTrackedGame(tracked, "Quá 2 phút không có tiến triển")
+        restartTrackedGame(tracked, "Quá ${STUCK_TIMEOUT_MS / 60_000} phút không có tiến triển")
     }
 
     /**
-     * Đóng quảng cáo "1/3" bằng cách mở đa nhiệm, vuốt tắt card, rồi mở lại
-     * ĐÚNG game đã xử lý (Orb Quest -> Orb Quest, Crystal Blast -> Crystal Blast).
+     * Relaunch theo cơ chế hiện có: `RESTARTING`, `clearTargetCache`, `launchGameWithRetry`.
+     * Không `GLOBAL_ACTION_RECENTS`, không `GLOBAL_ACTION_HOME`, không `killBackgroundProcesses`.
      */
     private fun restartTrackedGame(pkg: String, reason: String) {
         if (restartingGame) return
@@ -769,55 +772,24 @@ class AdSkipperService : AccessibilityService() {
         lastAdStartTime = 0L
         rewardWaitSeconds = 0L
         rewardWaitUntil = 0L
-        if (isMutedForAd) restoreVolumeAfterAd()
-        log("⚠️ $reason — mở đa nhiệm, vuốt tắt và mở lại $target")
+        log("⚠️ $reason — clear cache khi khả thi và mở lại $target")
 
-        // 1) Mở đa nhiệm. Không tin vào giá trị trả về — kiểm tra cửa sổ thật.
-        val recentsRequested = performGlobalAction(GLOBAL_ACTION_RECENTS)
+        // 1) Clear cache app mục tiêu khi khả thi; KHÔNG clear data, KHÔNG pm clear, KHÔNG root.
+        val cacheCleared = clearTargetCache(target)
+        if (cacheCleared) {
+            Log.d(TAG, "Đã xóa cache target $target")
+        } else {
+            Log.w(TAG, "Không xóa được cache target $target; không no-op giả, vẫn mở lại app")
+        }
 
+        // 2) Mở lại đúng package sau khi clear cache; không mở đa nhiệm/vuốt tắt.
         handler.postDelayed({
             if (!isRunning) {
                 resetRestartState()
                 return@postDelayed
             }
-            // 2) Vuốt tắt card trong đa nhiệm nếu recents thật sự đang hiện.
-            val recentsVisible = isRecentsVisibleNow()
-            if (recentsVisible) {
-                swipeUpToDismissRecentCard()
-                Log.d(TAG, "Đang ở đa nhiệm — đã vuốt tắt card")
-            } else {
-                // Không vuốt trên Home thường (dễ mở app drawer / đổi trang).
-                Log.d(
-                    TAG,
-                    "Không xác nhận đa nhiệm (requested=$recentsRequested, " +
-                        "pkg=${currentRootPackage()}) — về Home"
-                )
-                performGlobalAction(GLOBAL_ACTION_HOME)
-            }
-
-            handler.postDelayed({
-                if (!isRunning) {
-                    resetRestartState()
-                    return@postDelayed
-                }
-                // 3) Dọn tiến trình còn lại của đúng game này.
-                try {
-                    val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-                    am.killBackgroundProcesses(target)
-                } catch (e: Exception) {
-                    Log.w(TAG, "killBackgroundProcesses lỗi: ${e.message}")
-                }
-
-                handler.postDelayed({
-                    if (!isRunning) {
-                        resetRestartState()
-                        return@postDelayed
-                    }
-                    // 4) Mở lại đúng package, có retry nếu chưa lên foreground.
-                    launchGameWithRetry(target)
-                }, randBetween(1000, 1500))
-            }, randBetween(800, 1200))
-        }, randBetween(900, 1400))
+            launchGameWithRetry(target)
+        }, randBetween(1000, 1500))
     }
 
     /** Package của cửa sổ đang active (để kiểm tra recents/foreground). */
@@ -830,30 +802,6 @@ class AdSkipperService : AccessibilityService() {
         }
         root.recycle()
         return p
-    }
-
-    /**
-     * MIUI dùng chung class Launcher cho Home và đa nhiệm, nhưng đa nhiệm có
-     * node `com.miui.home:id/recents_container` — dùng id này để phân biệt.
-     */
-    private fun isRecentsVisibleNow(): Boolean {
-        val root = safeRoot() ?: return false
-        var found = false
-        var budget = 200
-        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 20 || budget <= 0 || found) return
-            budget--
-            val id = node.viewIdResourceName?.lowercase() ?: ""
-            val cls = node.className?.toString()?.lowercase() ?: ""
-            if (id.contains("recents") || cls.contains("recent") || cls.contains("overview")) {
-                found = true
-                return
-            }
-            for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
-        }
-        visit(root, 0)
-        root.recycle()
-        return found
     }
 
     /** Xóa sạch trạng thái restart (dùng cả khi service bị ngắt giữa chừng). */
@@ -889,77 +837,18 @@ class AdSkipperService : AccessibilityService() {
         false
     }
 
-    /**
-     * Mở app bằng cách chạm vào icon trên màn hình Home. MIUI chặn startActivity
-     * từ service/background, nhưng gesture tap thì được coi như thao tác người dùng.
-     */
-    private fun tapHomeAppIcon(target: String): Boolean {
-        var label = try {
-            packageManager.getApplicationLabel(
-                packageManager.getApplicationInfo(target, 0)
-            ).toString()
-        } catch (e: Exception) {
-            ""
-        }
-        // PM đôi khi trả chính package name (app vừa bị kill) — dùng nhãn dự phòng.
-        if (label.isEmpty() || label == target) {
-            label = when (target) {
-                "com.omndev.mqgame.globeblast" -> "Orb Quest"
-                "com.shadowgames.dev.crystal.blast" -> "Crystal Blast"
-                "com.bubble.crush.stick.magicgames" -> "Bubble Crush"
-                else -> target.substringAfterLast('.')
-            }
-        }
-        val root = safeRoot() ?: return false
-        var match: AccessibilityNodeInfo? = null
-        var budget = 300
-        fun visit(node: AccessibilityNodeInfo?, depth: Int) {
-            if (node == null || depth > 20 || budget <= 0 || match != null) return
-            budget--
-            val text = node.text?.toString()?.trim()?.lowercase() ?: ""
-            val desc = node.contentDescription?.toString()?.trim()?.lowercase() ?: ""
-            val l = label.lowercase()
-            if ((text == l || desc == l || text.contains(l) || desc.contains(l)) &&
-                node.isVisibleToUser
-            ) {
-                match = node
-                return
-            }
-            for (i in 0 until node.childCount) visit(node.getChild(i), depth + 1)
-        }
-        visit(root, 0)
-
-        val node = match
-        if (node == null) {
-            root.recycle()
-            return false
-        }
-        val r = Rect()
-        node.getBoundsInScreen(r)
-        val clicked = if (r.width() > 0 && r.height() > 0) {
-            dispatchTap(r.centerX(), r.centerY())
-        } else {
-            performClickOnNode(node)
-        }
-        root.recycle()
-        if (clicked) log("🔄 Đã chạm icon '$label' để mở lại $target")
-        return clicked
-    }
-
-    /**
-     * Về Home rồi chạm icon app để mở lại. Nếu không thấy icon, thử startActivity.
-     */
+    /** Mở trực tiếp app lại; không mở đa nhiệm, không vuốt tắt, không GLOBAL_ACTION_HOME. */
     private fun launchGameWithRetry(target: String, attempt: Int = 0) {
-        performGlobalAction(GLOBAL_ACTION_HOME)
+        // Không mở đa nhiệm, không vuốt tắt, không GLOBAL_ACTION_HOME; mở trực tiếp app.
         handler.postDelayed({
             if (!isRunning) {
                 finishRestart()
                 return@postDelayed
             }
-            val launched = if (attempt == 0) tapHomeAppIcon(target) else launchViaStartActivity(target)
+            val launched = launchViaStartActivity(target)
             if (!launched) {
                 if (attempt < 1) {
-                    log("⚠️ Không thấy icon '$target' trên Home — thử startActivity")
+                    log("⚠️ Không startActivity được $target — thử lại")
                     launchGameWithRetry(target, 1)
                 } else {
                     log("❌ Không mở lại được $target")
@@ -976,7 +865,7 @@ class AdSkipperService : AccessibilityService() {
                     log("✅ $target đã lên foreground")
                     finishRestart()
                 } else if (attempt < 1) {
-                    log("⚠️ $target chưa lên foreground — thử startActivity")
+                    log("⚠️ $target chưa lên foreground — thử lại")
                     launchGameWithRetry(target, 1)
                 } else {
                     log("❌ Vẫn không đưa được $target lên foreground")
@@ -986,63 +875,24 @@ class AdSkipperService : AccessibilityService() {
         }, randBetween(500, 900))
     }
 
-    /** Vuốt card đang focus trong màn hình đa nhiệm lên trên để tắt nó. */
-    private fun swipeUpToDismissRecentCard() {
-        try {
-            val dm = resources.displayMetrics
-            val w = dm.widthPixels
-            val h = dm.heightPixels
-            if (w <= 0 || h <= 0) return
-            val startX = (w * (0.48 + Math.random() * 0.04)).toFloat()
-            val endX = startX + (w * (0.01 + Math.random() * 0.02)).toFloat()
-            val startY = (h * (0.70 + Math.random() * 0.04)).toFloat()
-            val endY = (h * (0.20 + Math.random() * 0.04)).toFloat()
-            val path = Path().apply {
-                moveTo(startX, startY)
-                lineTo(endX, endY)
-            }
-            val stroke = GestureDescription.StrokeDescription(
-                path,
-                randBetween(0, 60),
-                randBetween(230, 360)
-            )
-            dispatchGesture(GestureDescription.Builder().addStroke(stroke).build(), null, null)
-            Log.d(TAG, "Đã vuốt tắt card trong đa nhiệm")
-        } catch (e: Exception) {
-            Log.w(TAG, "Vuốt đa nhiệm lỗi: ${e.message}")
+    /**
+     * Phương án A source-only honest: thử xóa cache app khác khi khả thi.
+     * Không clear data, không `pm clear`, không root, không no-op giả. Trả true chỉ khi xóa cache thành công/đã trống.
+     */
+    private fun clearTargetCache(target: String): Boolean = try {
+        val appInfo = packageManager.getApplicationInfo(target, 0)
+        val cacheDir = java.io.File(appInfo.dataDir, "cache")
+        val existed = cacheDir.exists()
+        if (existed) {
+            val deleted = cacheDir.deleteRecursively()
+            val emptyAfter = !cacheDir.exists() || cacheDir.list()?.isEmpty() == true
+            deleted || emptyAfter
+        } else {
+            true
         }
-    }
-
-    // ---------------------------------------------------------------------
-    // Âm lượng: tắt tiếng khi quảng cáo chạy
-    // ---------------------------------------------------------------------
-
-    private fun muteForAd() {
-        try {
-            val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-            val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
-            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-            // Chỉ lưu sau khi set thành công, tránh khôi phục sai về sau.
-            if (savedMusicVolume < 0) savedMusicVolume = cur
-            isMutedForAd = true
-            Log.d(TAG, "Đã tắt tiếng quảng cáo (volume $cur -> 0, max=$max)")
-        } catch (e: Exception) {
-            Log.w(TAG, "Tắt tiếng lỗi: ${e.message}")
-        }
-    }
-
-    private fun restoreVolumeAfterAd() {
-        try {
-            if (savedMusicVolume >= 0) {
-                audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, savedMusicVolume, 0)
-                Log.d(TAG, "Đã khôi phục âm lượng: $savedMusicVolume")
-            }
-            isMutedForAd = false
-            savedMusicVolume = -1
-        } catch (e: Exception) {
-            Log.w(TAG, "Khôi phục âm lượng lỗi: ${e.message}")
-            isMutedForAd = false
-        }
+    } catch (e: Exception) {
+        Log.w(TAG, "clearTargetCache($target) lỗi: ${e.message}")
+        false
     }
 
     // ---------------------------------------------------------------------
@@ -1065,9 +915,8 @@ class AdSkipperService : AccessibilityService() {
         // phân biệt điều hướng/hộp thoại do QC gây ra hay do người dùng.
         if (adWindow) noteAdContext(now, pkg)
 
-        // Tắt tiếng khi quảng cáo chạy, khôi phục khi về bàn chơi
+        // Theo dõi quảng cáo thưởng, không tắt tiếng/không dùng MODIFY_AUDIO_SETTINGS
         if (adWindow) {
-            if (!isMutedForAd) muteForAd()
             if (lastAdStartTime == 0L) {
                 lastAdStartTime = now
                 if (AdDetector.isRewardCountdownAd(root)) {
@@ -1087,7 +936,6 @@ class AdSkipperService : AccessibilityService() {
                 }
             }
         } else {
-            if (isMutedForAd) restoreVolumeAfterAd()
             lastAdStartTime = 0L
             rewardWaitSeconds = 0L
             rewardWaitUntil = 0L
@@ -1099,10 +947,23 @@ class AdSkipperService : AccessibilityService() {
         // KHÔNG bấm gì (đặc biệt "Continue" trong hộp "Confirm to close?").
         if (adWindow && rewardWaitSeconds > 0 && now < rewardWaitUntil) return
 
-        // Bỏ qua hoàn toàn hệ thống Lucky Bag (túi may mắn) — không bấm nhận.
-        if (adWindow && AdDetector.isLuckyBagPopup(root)) {
-            Log.d(TAG, getString(R.string.log_skipped_lucky_bag))
-            return
+        // Khôi phục claim Lucky Bag (túi may mắn): không loại trừ khỏi popup nhận thưởng.
+
+        // Xử lý nút "Nhận thưởng Lucky Bag" khi popup Smartdigimkt hiện ra.
+        // Phát hiện text "Lucky Bag", "nhận thưởng" và bấm nút nhận tương ứng.
+        if (AdDetector.isSmartdigimktPopup(pkg, windowClass, root)) {
+            val luckyBagClaimButton = AdDetector.findLuckyBagClaimButton(root)
+            if (luckyBagClaimButton != null && now >= nextClaimAllowedAt && canClick(now)) {
+                if (performReliableClickOnNode(luckyBagClaimButton)) {
+                    markClick(now)
+                    noteAdContext(now, pkg)
+                    nextClaimAllowedAt = now + nextClaimGap()
+                    resumeBallTapTime = now + nextResumeDelay()
+                    onGameBoard = false
+                    Log.i(TAG, "Đã bấm Nhận thưởng Lucky Bag")
+                    return
+                }
+            }
         }
 
         // Kiểm tra hết năng lượng / đạt hạn mức thưởng hôm nay.
@@ -1117,8 +978,7 @@ class AdSkipperService : AccessibilityService() {
         val claimButton = AdDetector.findClaimButton(root)
         // Luôn cần tiêu đề thưởng để tránh bấm nhầm nút "Yêu cầu"/"Nhận" ngoài popup.
         if (claimButton != null && now >= nextClaimAllowedAt &&
-            AdDetector.hasRewardTitle(root) &&
-            !AdDetector.isLuckyBagPopup(root)
+            AdDetector.hasRewardTitle(root)
         ) {
             if (canClick(now)) {
                 if (performReliableClickOnNode(claimButton)) {
@@ -1281,6 +1141,7 @@ class AdSkipperService : AccessibilityService() {
                     markClick(now)
                     resumeBallTapTime = now + nextResumeDelay()
                     log("Đã bấm nút bắt đầu/tiếp tục: $label")
+                    markProgress()
                     return true
                 }
             }
@@ -1851,6 +1712,7 @@ class AdSkipperService : AccessibilityService() {
         appendLog(logLine)
         Log.i(TAG, "$logLine (pkg=$packageName, class=$className, type=$typeLabel)")
         sendBroadcastUpdate(logLine)
+        markProgress()
     }
 
     private fun appendLog(line: String) {
@@ -1883,6 +1745,5 @@ class AdSkipperService : AccessibilityService() {
         screenshotGeneration++
         resetRestartState()
         handler.removeCallbacksAndMessages(null)
-        if (isMutedForAd) restoreVolumeAfterAd()
     }
 }

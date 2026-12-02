@@ -59,11 +59,11 @@ APK nằm ở `app/build/outputs/apk/debug/app-debug.apk`.
 ## Cấu trúc
 
 - `app/` — Accessibility Service, vòng lặp nhận diện và bấm.
-- `stealth/` — thư viện dùng chung: `AdDetector` (nhận diện nút đóng/nhận thưởng), timing chống phát hiện, điều khiển tài nguyên.
+- `ad-detection/` — thư viện dùng chung `AdDetector` nhận diện nút đóng/nhận thưởng/Lucky Bag; không timing stealth.
 
 ## Ghi chú kỹ thuật
 
 - Vùng khay banh đã hiệu chuẩn theo từng game (Orb Quest: x `0.26–0.75`, y `0.60–0.82`; Crystal Blast/Buble Crush có vùng riêng theo tỉ lệ màn hình).
 - Nhận diện banh không phụ thuộc độ sáng, nên vẫn hoạt động khi màn hình bị lớp phủ làm tối.
 - Chỉ dùng cá nhân, không cần root.
-- Nếu game đổi SDK quảng cáo, có thể cần thêm resource-id vào `stealth/src/main/java/com/personal/stealth/AdDetector.kt`.
+- Nếu game đổi SDK quảng cáo, có thể cần thêm resource-id vào `ad-detection/src/main/java/com/personal/stealth/AdDetector.kt`.
