@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bot Control Center</title>
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div>
+        <div class="title">Bot Control Center</div>
+        <div class="sub">Quản lý bot local · 127.0.0.1</div>
+      </div>
+      <div class="pill" id="clock">--:--:--</div>
+    </header>
+
+    <div class="grid">
+      <aside class="card sidebar">
+        <div class="section-head"><h3>Bots</h3><button class="ghost" id="refreshBtn">Refresh</button></div>
+        <div id="botList"></div>
+        <div class="add">+ Add bot<br><span class="muted">Thêm adapter mới trong <code>bot_manager/adapters/</code>.</span></div>
+      </aside>
+
+      <main class="card main">
+        <div id="empty" class="muted">Chọn bot để xem chi tiết.</div>
+        <div id="detail" class="hidden">
+          <div class="head">
+            <div>
+              <h2 id="botName"></h2>
+              <div class="muted" id="botMeta"></div>
+              <div class="muted" id="botDesc"></div>
+            </div>
+            <div class="actions">
+              <button id="startBtn">Start</button>
+              <button id="restartBtn">Restart</button>
+              <button class="danger" id="stopBtn">Stop</button>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-head"><h3>Config</h3><div class="muted" id="configHint"></div></div>
+            <form id="configForm" class="cfg"></form>
+            <div class="checks" id="configChecks"></div>
+            <div style="margin-top:12px; display:flex; gap:8px; align-items:center;">
+              <button type="button" class="save" id="saveBtn">Save config</button>
+              <span class="muted" id="saveMsg"></span>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-head"><h3>Live log</h3><div class="muted" id="logPath"></div></div>
+            <pre class="log" id="logBox"></pre>
+          </div>
+
+          <div class="section files-grid">
+            <div>
+              <div class="section-head"><h3>Dumps</h3><span class="muted" id="dumpsPath"></span></div>
+              <div class="files" id="dumpsList"></div>
+            </div>
+            <div>
+              <div class="section-head"><h3>Logcat</h3><span class="muted" id="logcatPath"></span></div>
+              <div class="files" id="logcatList"></div>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="fileDialog">
+    <div class="dialog-head">
+      <div id="fileDialogTitle" class="mono"></div>
+      <button class="ghost" id="closeDialog">Close</button>
+    </div>
+    <pre id="fileDialogBody" class="log dialog-log"></pre>
+  </dialog>
+
+  <script src="./app.js"></script>
+</body>
+</html>

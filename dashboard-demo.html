@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Bot Control Center - Demo</title>
+  <style>
+    :root { --bg:#0f172a; --panel:#111827; --panel2:#1f2937; --line:#334155; --text:#e5e7eb; --muted:#94a3b8; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; --accent:#38bdf8; }
+    * { box-sizing:border-box; font-family: ui-sans-serif, system-ui, sans-serif; }
+    body { margin:0; background:linear-gradient(180deg,#020617,#0f172a); color:var(--text); }
+    .app { max-width:1280px; margin:0 auto; padding:20px; }
+    .top { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; }
+    .title { font-size:24px; font-weight:700; }
+    .sub { color:var(--muted); font-size:13px; }
+    .pill { padding:6px 10px; border:1px solid var(--line); border-radius:999px; color:var(--muted); font-size:12px; }
+    .grid { display:grid; grid-template-columns:280px 1fr; gap:16px; }
+    .card { background:rgba(17,24,39,.92); border:1px solid var(--line); border-radius:14px; padding:16px; }
+    .bot { padding:12px; border-radius:10px; border:1px solid var(--line); background:var(--panel2); margin-bottom:10px; cursor:pointer; }
+    .bot.active { border-color:var(--accent); box-shadow:0 0 0 1px var(--accent) inset; }
+    .bot .name { font-weight:600; }
+    .bot .meta { color:var(--muted); font-size:12px; margin-top:4px; }
+    .status { display:inline-flex; align-items:center; gap:6px; font-size:12px; padding:4px 8px; border-radius:999px; background:#052e1a; color:#86efac; }
+    .status.stopped { background:#2a1111; color:#fca5a5; }
+    .dot { width:8px; height:8px; border-radius:50%; background:currentColor; }
+    .head { display:flex; justify-content:space-between; gap:12px; align-items:flex-start; margin-bottom:14px; }
+    h2 { margin:0 0 4px; font-size:22px; }
+    .muted { color:var(--muted); font-size:13px; }
+    .actions button, .save { background:#1e293b; color:var(--text); border:1px solid var(--line); padding:8px 12px; border-radius:8px; cursor:pointer; margin-right:8px; }
+    .actions button:hover, .save:hover { border-color:var(--accent); }
+    .actions .danger { border-color:#7f1d1d; color:#fca5a5; }
+    .section { margin-top:16px; }
+    .section h3 { margin:0 0 10px; font-size:14px; color:#cbd5e1; letter-spacing:.04em; text-transform:uppercase; }
+    .cfg { display:grid; grid-template-columns:repeat(5, minmax(0,1fr)); gap:10px; }
+    label { font-size:12px; color:var(--muted); display:block; }
+    input[type=number], input[type=text] { width:100%; margin-top:4px; background:#0b1220; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:8px; }
+    .checks { display:flex; flex-wrap:wrap; gap:14px; margin-top:12px; font-size:13px; color:#cbd5e1; }
+    .checks label { color:#cbd5e1; font-size:13px; display:flex; gap:8px; align-items:center; }
+    .log, .files { background:#020617; border:1px solid var(--line); border-radius:10px; padding:12px; font-family: ui-monospace, SFMono-Regular, monospace; font-size:12px; line-height:1.55; overflow:auto; }
+    .log { height:220px; white-space:pre-wrap; }
+    .file { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #1e293b; font-family: ui-monospace, SFMono-Regular, monospace; font-size:12px; }
+    .file:last-child { border-bottom:0; }
+    .tag { color:var(--accent); }
+    .add { border:1px dashed var(--line); color:var(--muted); padding:12px; border-radius:10px; font-size:13px; }
+    @media (max-width:980px) { .grid{grid-template-columns:1fr;} .cfg{grid-template-columns:repeat(2,minmax(0,1fr));} }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="top">
+      <div>
+        <div class="title">Bot Control Center</div>
+        <div class="sub">Dashboard quản lý bot local · Demo tĩnh, chưa nối backend</div>
+      </div>
+      <div class="pill">127.0.0.1:8765 · stdlib Python</div>
+    </div>
+
+    <div class="grid">
+      <aside class="card">
+        <div class="section" style="margin-top:0"><h3>Bots</h3></div>
+        <div class="bot active">
+          <div class="name">StoryBlast Shizuku</div>
+          <div class="meta">com.story.blast.video.play</div>
+          <div class="meta"><span id="sideStatus" class="status"><span class="dot"></span>RUNNING</span></div>
+        </div>
+        <div class="add">+ Add bot<br><span class="muted">Bot mới chỉ cần adapter: id, command, log/dumps, config schema.</span></div>
+      </aside>
+
+      <main class="card">
+        <div class="head">
+          <div>
+            <h2>StoryBlast Shizuku <span id="mainStatus" class="status"><span class="dot"></span>RUNNING</span></h2>
+            <div class="muted" id="meta">PID 18421 · Uptime 05:32 · Last action: close_after_store</div>
+          </div>
+          <div class="actions">
+            <button onclick="setRun(true)">Start</button>
+            <button class="danger" onclick="setRun(false)">Stop</button>
+            <button onclick="mockLog()">Reload logs</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <h3>Config</h3>
+          <div class="cfg">
+            <label>Duration (s)<input type="number" value="300"></label>
+            <label>Chain delay<input type="number" value="12"></label>
+            <label>Cooldown<input type="number" value="90"></label>
+            <label>Skip after<input type="number" value="75"></label>
+            <label>Reward wait<input type="number" value="120"></label>
+          </div>
+          <div class="checks">
+            <label><input type="checkbox" checked> Auto chain</label>
+            <label><input type="checkbox" checked> Capture logcat</label>
+            <label><input type="checkbox"> Dry run</label>
+            <label><input type="checkbox"> Debug</label>
+            <label><input type="checkbox" checked> Restore focus</label>
+          </div>
+          <div style="margin-top:12px"><button class="save" onclick="alert('Demo: config sẽ được lưu vào data/config.json')">Save config</button></div>
+        </div>
+
+        <div class="section">
+          <h3>Live log</h3>
+          <div class="log" id="log">13:08:14 ACTION tap (1005,159) wh=(69,69) close_after_store stealth=flow net=mintegral rewarded=true ad_skip=false ad_cta=true dump_age=0s fg='com.story.blast.video.play/com.mbridge.msdk.reward.player.MBRewardVideoActivity' src='closeButton' bounds=[983,125][1052,194]
+13:08:14 event_dump=skip2_fallback dump=/.../storyblast_shizuku/dumps/1714630094000_skip2_fallback.xml
+13:08:16 ACTION back (0,0) wh=(0,0) store_back stealth=flow net=mintegral rewarded=true ad_skip=false ad_cta=false dump_age=1s fg='com.android.vending/...'
+13:08:18 ACTION tap (540,1630) wh=(420,96) playable_cta stealth=cta net=mintegral rewarded=true ad_skip=false ad_cta=true dump_age=0s fg='...MBRewardVideoActivity' src='Install' bounds=[330,1582][750,1678]</div>
+        </div>
+
+        <div class="section">
+          <h3>Recent files</h3>
+          <div class="files">
+            <div class="file"><span>dumps/1714630094000_skip2_fallback.xml</span><span class="tag">view</span></div>
+            <div class="file"><span>dumps/1714630096000_reward_detected.xml</span><span class="tag">view</span></div>
+            <div class="file"><span>logcat/run_20261202-130800.log</span><span class="tag">view</span></div>
+            <div class="file"><span>storyblast_shizuku.log</span><span class="tag">tail</span></div>
+          </div>
+        </div>
+      </main>
+    </div>
+  </div>
+  <script>
+    function setRun(running) {
+      const s = document.getElementById('mainStatus');
+      const ss = document.getElementById('sideStatus');
+      const meta = document.getElementById('meta');
+      if (running) {
+        s.className = ss.className = 'status'; s.innerHTML = ss.innerHTML = '<span class="dot"></span>RUNNING';
+        meta.textContent = 'PID 18421 · Uptime 00:01 · Last action: started';
+      } else {
+        s.className = ss.className = 'status stopped'; s.innerHTML = ss.innerHTML = '<span class="dot"></span>STOPPED';
+        meta.textContent = 'No PID · Bot stopped · Last action: close_after_store';
+      }
+    }
+    function mockLog() {
+      const log = document.getElementById('log');
+      const t = new Date().toTimeString().slice(0,8);
+      log.textContent = t + " ACTION tap (983,160) wh=(64,64) skip_after_reward stealth=flow net=topon rewarded=true ad_skip=true ad_cta=false dump_age=0s fg='...ATPortraitTranslucentActivity' src='close' bounds=[951,128][1015,192]\n" + log.textContent;
+    }
+  </script>
+</body>
+</html>
